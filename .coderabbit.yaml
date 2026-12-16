@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  high_level_summary: true
+  review_status: true
+  poem: false
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - staging
+      - main
+  path_filters:
+    - "!**/package-lock.json"
+    - "!**/*.lock"
+    - "!**/dist/**"
+    - "!**/build/**"
+  path_instructions:
+    - path: "backend/**"
+      instructions: "Check for SQL/NoSQL injection, that queries are parameterized, auth/RBAC is enforced, no secrets are committed, and errors are handled. This is the single shared backend used by both the dashboard and frontend."
+    - path: "dashboard/**"
+      instructions: "React admin app. It must call the shared backend via the API URL env var, never a separate backend. Flag hardcoded secrets."
+    - path: "frontend/**"
+      instructions: "React user-facing app with role based access control. It must call the shared backend via the API URL env var, never a separate backend. Flag hardcoded secrets."
+chat:
+  auto_reply: true
