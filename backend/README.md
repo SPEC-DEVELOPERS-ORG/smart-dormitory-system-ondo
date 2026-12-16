@@ -17,3 +17,64 @@ Uses its own `.env` (see `.env.example` once added). Keep secrets out of version
 ## Status
 
 🚧 To be initialized by mentors. Keep the implementation clean and modular.
+
+
+## Technology Stack
+
+- Node.js
+- Express.js
+- MySQL
+- MySQL2
+
+## project structure
+
+
+- `src/config/` – Application and database configuration.
+- `src/models/` – Database models.
+- `src/controllers/` – Request handling.
+- `src/services/` – Business logic.
+- `src/routes/` – API endpoints.
+- `src/middleware/` – Shared middleware.
+- `src/validators/` – Request validation.
+- `src/utils/` – Reusable utilities.
+- `tests/` – Automated tests.
+- `migrations/` – Database migrations.
+- `seeders/` – Initial database data.
+
+
+## Installation
+
+```bash
+npm install
+```
+
+## Development
+
+```bash
+npm run dev
+```
+
+## Production
+
+```bash
+npm start
+```
+
+## API Health Check
+
+Verify that the server is running and responsive:
+
+- **Method & Path:** `GET /api/health`
+- **Authentication:** None
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "success": true,
+  "message": "OnDo Backend is running",
+  "status": "healthy"
+}
+```
+
+
+
