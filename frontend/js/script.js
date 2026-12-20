@@ -110,3 +110,4 @@ document.querySelectorAll('.faq-question').forEach((button) => {
     icon.textContent = isOpen ? '−' : '+';
   });
 });
+// 3bbnn
