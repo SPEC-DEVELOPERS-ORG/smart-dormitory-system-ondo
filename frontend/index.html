@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ONDO — Online Dormitory System</title>
+  <link rel="preconnect" href="https://googleapis.com" />
+  <link rel="preconnect" href="https://gstatic.com" crossorigin />
+  <link href="https://googleapis.com" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script src="./js/script.js"></script>
+
+
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#" class="logo">ONDO</a>
+      <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav-menu" id="navMenu">
+        <ul class="nav-links">
+          <li><a href="#services">Services</a></li>
+          <li><a href="#how-it-works">How it works</a></li>
+          <li><a href="#faq">FAQ</a></li>
+        </ul>
+        <div class="nav-actions">
+          <a href="#proctor-signin" class="btn btn-primary btn-sm">Proctor sign-in</a>
+          <a href="#admin-signin" class="btn btn-outline btn-sm">Admin sign-in</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-content">
+          <p class="hero-eyebrow">Online Dormitory System</p>
+          <h1>Apply for a bed, report problems and move out with ease</h1>
+          <p class="hero-description">
+            Students apply for a bed, report issues in their rooms and request withdrawal.
+            Proctors inspect and respond. Officers verify and sign off.
+          </p>
+          <div class="hero-buttons">
+            <a href="#apply" class="btn btn-primary">Apply for a bed</a>
+            <a href="#report" class="btn btn-outline">Report a problem</a>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="visual-backdrop">
+            <div class="visual-circle"></div>
+            <div class="room-matrix-card">
+              <div class="cell"></div><div class="cell occupied"></div><div class="cell"></div><div class="cell occupied"></div>
+              <div class="cell"></div><div class="cell"></div><div class="cell occupied"></div><div class="cell"></div>
+              <div class="cell"></div><div class="cell occupied"></div><div class="cell"></div><div class="cell"></div>
+              <div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div>
+            </div>
+            <div class="qr-card">
+              <svg viewBox="0 0 64 64" width="68" height="68" fill="#181815">
+                <path d="M4 4h18v18H4V4zm4 4v10h10V8H8zm3 3h4v4h-4v-4z"/>
+                <path d="M42 4h18v18H42V4zm4 4v10h10V8H46zm3 3h4v4h-4v-4z"/>
+                <path d="M4 42h18v18H4V42zm4 4v10h10V46H8zm3 3h4v4h-4v-4z"/>
+                <rect x="28" y="6" width="4" height="4"/><rect x="34" y="10" width="4" height="8"/>
+                <rect x="26" y="18" width="6" height="4"/><rect x="6" y="28" width="8" height="4"/>
+                <rect x="18" y="26" width="4" height="8"/><rect x="28" y="28" width="8" height="8"/>
+                <rect x="42" y="28" width="6" height="4"/><rect x="54" y="26" width="6" height="6"/>
+                <rect x="28" y="42" width="4" height="8"/><rect x="36" y="46" width="8" height="4"/>
+                <rect x="48" y="42" width="6" height="6"/><rect x="42" y="54" width="8" height="6"/>
+                <rect x="54" y="52" width="6" height="8"/>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="services" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <h2>Choose your service</h2>
+          <p>Pick the option that matches your role. Only proctors sign in.</p>
+        </div>
+        <div class="cards-grid">
+          <article class="role-card">
+            <div class="role-badge">S</div>
+            <span class="role-tag">NO SIGN-IN NEEDED</span>
+            <h3>Students</h3>
+            <p class="role-subtitle">Living in the dormitory</p>
+            <ul class="role-list">
+              <li>Apply for a bed and get an automatic eligibility check</li>
+              <li>Report a problem in your room or block, with photos or video</li>
+              <li>Request withdrawal when you are leaving</li>
+            </ul>
+            <div class="role-actions">
+              <a href="#apply" class="btn btn-primary btn-block">Apply for a bed</a>
+              <a href="#report" class="btn btn-outline btn-block">Report a problem</a>
+              <a href="#withdrawal" class="btn btn-outline btn-block">Request withdrawal</a>
+            </div>
+          </article>
+
+          <article class="role-card">
+            <div class="role-badge">P</div>
+            <span class="role-tag">PROCTOR SIGN-IN</span>
+            <h3>Proctors</h3>
+            <p class="role-subtitle">Block supervisors</p>
+            <ul class="role-list">
+              <li>See today's tasks and the block room map</li>
+              <li>Inspect rooms and record returned items</li>
+              <li>Reply to block complaints</li>
+            </ul>
+            <div class="role-actions">
+              <a href="#proctor-signin" class="btn btn-primary btn-block">Open proctor dashboard</a>
+            </div>
+          </article>
+
+          <article class="role-card">
+            <div class="role-badge">O</div>
+            <span class="role-tag">NO SIGN-IN NEEDED</span>
+            <h3>Dormitory officers</h3>
+            <p class="role-subtitle">Dormitory office staff</p>
+            <ul class="role-list">
+              <li>Look up a withdrawal request by its ID</li>
+              <li>Check the proctor's inspection result</li>
+              <li>Sign to verify the withdrawal</li>
+            </ul>
+            <div class="role-actions">
+              <a href="#verify-withdrawal" class="btn btn-primary btn-block">Verify a withdrawal</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>How it works</h2>
+          <p>Three simple paths, and everyone knows what comes next.</p>
+        </div>
+        <div class="cards-grid">
+          <article class="step-card">
+            <h3>Getting a bed</h3>
+            <ol class="step-list">
+              <li><span class="step-num">1</span><div><strong>Student applies</strong><p>ID, details and a supporting document</p></div></li>
+              <li><span class="step-num">2</span><div><strong>Eligibility is checked automatically</strong><p>Unpaid fines block the application</p></div></li>
+              <li><span class="step-num">3</span><div><strong>The dormitory office reviews</strong><p>Approved, waitlisted or declined</p></div></li>
+              <li><span class="step-num">4</span><div><strong>A bed is assigned</strong><p>You get the block, room and bed by SMS or email</p></div></li>
+            </ol>
+          </article>
+
+          <article class="step-card">
+            <h3>Reporting a problem</h3>
+            <ol class="step-list">
+              <li><span class="step-num">1</span><div><strong>Student sends the report</strong><p>ID, room, issue type, description and optional media</p></div></li>
+              <li><span class="step-num">2</span><div><strong>Proctor replies</strong><p>The block proctor sees it on the dashboard</p></div></li>
+              <li><span class="step-num">3</span><div><strong>Officer steps in if needed</strong><p>Unanswered complaints escalate after 7 days</p></div></li>
+            </ol>
+          </article>
+
+          <article class="step-card">
+            <h3>Leaving the dormitory</h3>
+            <ol class="step-list">
+              <li><span class="step-num">1</span><div><strong>Student requests withdrawal</strong><p>Gets a withdrawal request ID</p></div></li>
+              <li><span class="step-num">2</span><div><strong>Proctor inspects the room</strong><p>Records the bed, mattress, locker and key</p></div></li>
+              <li><span class="step-num">3</span><div><strong>Officer verifies and signs</strong><p>Blocked if damage is unresolved</p></div></li>
+              <li><span class="step-num">4</span><div><strong>Clearance is issued</strong><p>The bed is released</p></div></li>
+            </ol>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section section-alt">
+      <div class="container faq-container">
+        <div class="section-header">
+          <h2>Frequently asked questions</h2>
+          <p class="faq-subtext">Quick answers before you start.</p>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button class="faq-question" aria-expanded="false"><span class="faq-icon">+</span><span>How do I apply for a bed?</span></button>
+            
+
+            <div class="faq-answer"><p>Open the Apply for a bed page, fill in your details, attach your supporting document and submit. Your eligibility is checked automatically.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-question" aria-expanded="false"><span class="faq-icon">+</span><span>Do I need to sign in to report a problem?</span></button>
+            <div class="faq-answer"><p>No. Students only enter their university ID, room and the issue. Only proctors sign in to ONDO.</p></div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-question" aria-expanded="false">
+              <span class="faq-icon">+</span>
+              <span>Who sees my complaint?</span>
+            </button>
+            <div class="faq-answer">
+              <p>Your block proctor. You can choose to hide your name from staff who aren't authorized to see it.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-question" aria-expanded="false">
+              <span class="faq-icon">+</span>
+              <span>What if nobody replies?</span>
+            </button>
+            <div class="faq-answer">
+              <p>A complaint with no reply after 7 days is sent to the dormitory officer automatically.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button class="faq-question" aria-expanded="false">
+              <span class="faq-icon">+</span>
+              <span>Why can't the officer verify my withdrawal?</span>
+            </button>
+            <div class="faq-answer">
+              <p>The proctor may have recorded unresolved damage, or your room hasn't been inspected yet. Settle the damage or wait for the inspection, then ask again.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a href="#" class="footer-logo">ONDO</a>
+          <p>Online Dormitory System for university students and staff.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Pages</h4>
+          <ul>
+            <li><a href="#apply">Apply for a bed</a></li>
+            <li><a href="#report">Report a problem</a></li>
+            <li><a href="#proctor-signin">Proctor dashboard</a></li>
+            <li><a href="#verify-withdrawal">Officer verification</a></li>
+            <li><a href="#admin-signin">Admin sign-in</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Contact</h4>
+          <ul>
+            <li>Dormitory office</li>
+            <li>Student Services Building</li>
+            <li><a href="mailto:dorm-office@university.edu">dorm-office@university.edu</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <p>&copy; 2026 ONDO — Team DEV X. All rights reserved.</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Container where js/script.js automatically loads all 6 pop-up modals -->
+  <div id="modalRoot"></div>
+
+  <script src="js/script.js"></script>
+</body>
+</html>
