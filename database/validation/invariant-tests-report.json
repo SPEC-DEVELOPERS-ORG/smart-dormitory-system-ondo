@@ -1,0 +1,368 @@
+{
+  "generatedAt": "2026-12-20T12:41:54.161Z",
+  "database": "PostgreSQL (PGlite)",
+  "summary": {
+    "tests": 57,
+    "passed": 57,
+    "failed": 0
+  },
+  "tests": [
+    {
+      "name": "duplicate email differing by case rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"users_email_lower_uidx\""
+    },
+    {
+      "name": "duplicate university_id rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"users_university_id_key\""
+    },
+    {
+      "name": "duplicate block name rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"blocks_name_key\""
+    },
+    {
+      "name": "duplicate room number in block rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"rooms_block_number_unique\""
+    },
+    {
+      "name": "proctor assigned to male block",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "duplicate active proctor assignment rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"block_assignments_one_active_uidx\""
+    },
+    {
+      "name": "ended assignment closed",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "new active assignment allowed after prior ended",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "female student cannot be allocated a male-block bed",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 1 belongs to a male block but student 4 is female"
+    },
+    {
+      "name": "bed cannot be double-booked",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"allocations_one_active_per_bed_uidx\""
+    },
+    {
+      "name": "student cannot hold two active allocations",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"allocations_one_active_per_student_uidx\""
+    },
+    {
+      "name": "bed placed in maintenance",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "maintenance bed not allocatable",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 2 is not allocatable (status maintenance)"
+    },
+    {
+      "name": "one open new application per student/year",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"applications_one_open_new_uidx\""
+    },
+    {
+      "name": "decided status requires decision time",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"applications\" violates check constraint \"applications_decided_status_has_decision\""
+    },
+    {
+      "name": "unpaid fee cannot carry paid_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"fee_fines\" violates check constraint \"fee_fines_status_paid_at_consistency\""
+    },
+    {
+      "name": "partially paid with full amount rejected",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"fee_fines\" violates check constraint \"fee_fines_status_amount_consistency\""
+    },
+    {
+      "name": "partial payment recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approval blocked when outstanding fees exist",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 3 is not eligible for approval (inactive, blacklisted, or outstanding fees)"
+    },
+    {
+      "name": "eligible student application approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "fee marked paid with paid_at",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approval succeeds after fees settled",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "issued item cannot be returned without return timestamp",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"issued_items\" violates check constraint \"issued_items_return_consistency\""
+    },
+    {
+      "name": "duplicate active application ID semantics: unique issued item",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"issued_items_allocation_item_unique\""
+    },
+    {
+      "name": "issued item returned in fair condition",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "withdrawal without inspection cannot be certificate_issued (needs approval)",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"withdrawal_requests\" violates check constraint \"withdrawal_requests_approved_status_has_approval\""
+    },
+    {
+      "name": "withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate core fields immutable",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 fields are immutable; only revocation is allowed"
+    },
+    {
+      "name": "certificate revoked once",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "second revocation/update blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 is already revoked and immutable"
+    },
+    {
+      "name": "certificate delete blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 cannot be deleted; revoke it instead"
+    },
+    {
+      "name": "anonymous complaint cannot reference a student",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"complaints\" violates check constraint \"complaints_anonymous_has_no_identity\""
+    },
+    {
+      "name": "anonymous complaint without identity accepted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "staff reply logged",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "complaint resolved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "resolved complaint requires resolved_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"complaints\" violates check constraint \"complaints_resolved_has_time\""
+    },
+    {
+      "name": "maintenance resolved requires resolved_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"maintenance_tickets\" violates check constraint \"maintenance_tickets_resolved_has_time\""
+    },
+    {
+      "name": "maintenance ticket opened",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "block-audience notice needs block_id",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"notices\" violates check constraint \"notices_block_audience_consistency\""
+    },
+    {
+      "name": "block notice posted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sent notification needs sent_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"notifications\" violates check constraint \"notifications_sent_has_time\""
+    },
+    {
+      "name": "in-app notification queued",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "audit logs cannot be updated",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "audit_logs is append-only: UPDATE is not permitted"
+    },
+    {
+      "name": "audit logs cannot be deleted",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "audit_logs is append-only: DELETE is not permitted"
+    },
+    {
+      "name": "audit metadata GIN containment query works",
+      "ok": true,
+      "got": [
+        {
+          "id": 1
+        }
+      ]
+    },
+    {
+      "name": "system_settings is singleton",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_singleton\""
+    },
+    {
+      "name": "system_settings timeout range enforced",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_session_timeout_range\""
+    },
+    {
+      "name": "system_settings max_upload range enforced",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_max_upload_mb_range\""
+    },
+    {
+      "name": "system_settings valid update + updated_at trigger",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "failed sync run requires message",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_runs\" violates check constraint \"sis_sync_runs_failed_has_message\""
+    },
+    {
+      "name": "completed_with_errors requires errors_count > 0",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_runs\" violates check constraint \"sis_sync_runs_completed_with_errors_consistent\""
+    },
+    {
+      "name": "manual sync finished with errors",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sync error logged",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sync error resolved flag needs timestamp",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_errors\" violates check constraint \"sis_sync_errors_resolution_consistency\""
+    },
+    {
+      "name": "succeeded backup requires file + size",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"backup_runs\" violates check constraint \"backup_runs_succeeded_has_file\""
+    },
+    {
+      "name": "backup succeeded with file metadata",
+      "ok": true,
+      "got": []
+    }
+  ]
+}
