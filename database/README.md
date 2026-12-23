@@ -21,7 +21,7 @@ v0.1.0 migration (`001_init_schema.sql`).
 | `screenshots/01b-er-area-application-occupancy.png` | DB Mastermind filtered to `application_and_occupancy` (relationships readable). |
 | `screenshots/02-sql-model.png` | The canonical SQL model opened in a DB Mastermind SQL tab. |
 | `validation/schema_audit.txt` | `designing-databases` audit output (0 findings). |
-| `validation/invariant-tests-report.json` | Results of 84 database invariant tests run against the schema. |
+| `validation/invariant-tests-report.json` | Results of 105 database invariant tests run against the schema. |
 | `validation/metrics.json` | Object counts measured from the executed PostgreSQL catalog. |
 | `validation/invariant_tests.mjs` | Reproducible PGlite test script (requires `@electric-sql/pglite`). |
 
@@ -69,8 +69,8 @@ From `validation/metrics.json` (measured from the executed PGlite catalog):
 | Indexes (incl. PK indexes) | 92 |
 | Partial or expression indexes | 8 |
 | Views | 4 |
-| Functions | 20 |
-| Non-internal triggers | 31 |
+| Functions | 21 |
+| Non-internal triggers | 32 |
 
 All 40 foreign keys have an index whose **leftmost column** is the FK column
 (`schema_audit.py` FK001 = 0). The former v0.1.0 migration had 12 missing FK indexes.
@@ -114,9 +114,16 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
    - `allocations_one_active_per_bed_uidx` and
      `allocations_one_active_per_student_uidx` (partial unique indexes) make double
      booking impossible while retaining history.
-   - `blocks.gender_type`, `students.gender`, `rooms.capacity` and `rooms.block_id`
-     changes are rejected when they would conflict with an active allocation, so the
-     booking guard and the policy writers share one rule.
+   - `blocks.gender_type`, `students.gender`, `rooms.capacity`, `rooms.block_id` and
+     `beds.room_id` changes are rejected when they would conflict with an active
+     allocation, so the booking guard and the policy writers share one rule -
+     including moving an occupied bed or a room with residents between blocks.
+   - The policy guards lock the row they read (target block/room share locks, own
+     row exclusive locks) to serialise with the allocation guard and with each
+     other, so a concurrent gender, capacity, room or bed move cannot invalidate a
+     committed result.
+   - `completed` and `cancelled` allocations are terminal; an allocation cannot be
+     reactivated after close-out.
 3. **Applications**
    - `applications_one_open_new_uidx` allows one open new application per
      student/academic year; `applications_one_open_room_change_uidx` allows one
@@ -126,6 +133,9 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
    - Approving a student who is inactive, blacklisted, or has an `unpaid` /
      `partially_paid` fee fails in `fn_validate_application_approval`; moving a
      decided application to another student requires a fresh decision timestamp.
+     A student change without a fresh decision clears the previous student's
+     `decision_by`, `decision_at` and `decision_notes`, so stale metadata cannot
+     be reused for a later approval.
 4. **Withdrawal and clearance**
    - One `withdrawal_requests` row per allocation; approved/certificate_issued/closed
      statuses require approval metadata and cannot be set while `clearance_blocked`.
@@ -138,10 +148,15 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
      fees, no damaged/lost items, and a passing or resolved inspection. References
      are `ONDO-CLR-YYYY-NNNNNN` with at least six suffix digits. A trigger allows only
      one revocation update; deletes and truncates are rejected.
-   - The certificate subject is fixed: once issued, the withdrawal cannot be
-     repointed to another allocation and the allocation cannot change student or bed.
+   - The certificate subject is fixed: issuance locks the withdrawal and its
+     allocation while validating the resident, and the allocation-subject guard takes
+     the same withdrawal lock, so the certified student/bed cannot change
+     concurrently. Once a certificate exists the allocation cannot change student or
+     bed, and once a withdrawal is approved (even before certification) it cannot be
+     repointed to another allocation; draft/submitted withdrawals remain reassignable.
    - Closing a withdrawal completes its active allocation and sets `end_date`, so the
-     bed is released to occupancy reporting and the next resident.
+     bed is released to occupancy reporting and the next resident. This release runs
+     for both a status update and a withdrawal inserted directly as `closed`.
    - `issued_items` condition/status rules make returned, damaged and lost states
      internally consistent, including a required `condition_in`; damaged/lost items
      feed the unresolved-damage helper.
@@ -231,22 +246,26 @@ helper functions.
 | `designing-databases` / `schema_audit.py --engine postgres` | **Parsed 23 table(s); 0 finding(s).** (was 13 findings on v0.1.0: 12 FK001 errors + 1 COL005 info) |
 | `pglast` (PostgreSQL parser) | Canonical SQL parses OK |
 | PGlite execution | Full script executed cleanly in one transaction |
-| Invariant test suite (`validation/invariant_tests.mjs`) | **84 passed / 84**, 0 failed; 0 unexpected error codes |
+| Invariant test suite (`validation/invariant_tests.mjs`) | **105 passed / 105**, 0 failed; 0 unexpected error codes |
 | DB Mastermind 1.6.0.0 | Model loaded: 0 parse errors, 23 tables in all five areas; SQL file opened in a SQL tab |
 
-The 84 invariant tests cover: case-insensitive email uniqueness, hierarchy
+The 105 invariant tests cover: case-insensitive email uniqueness, hierarchy
 uniqueness, active block-assignment uniqueness, gender segregation, room-capacity
-limits, housing-policy change guards, double-booking prevention, maintenance-bed
-rejection, application open-uniqueness, approval-decision checks and student-change
-protection, outstanding-fee approval blocks, partial/full payment transitions, item
-return consistency, certificate issuance prerequisites, immutability/revocation/
-delete/truncate guards, replacement after revocation, certificate subject protection,
-withdrawal bed release, reference-width generation, anonymous-complaint identity
-guard, escalation/rating/status checks, maintenance/notice/notification constraints,
-audit append-only behavior and JSONB containment, settings singleton/range/trigger
-updates, SIS sync/backup consistency, and all four views. Observed expected
-SQLSTATEs: `23505` (unique_violation), `23514` (check_violation), `42501`
-(insufficient_privilege), `428C9` (generated-always identity update rejected).
+limits, housing-policy change guards (including occupied bed/room block moves both
+incompatible and compatible), double-booking prevention, maintenance-bed rejection,
+application open-uniqueness, approval-decision checks and student-change protection
+(including clearing stale decision metadata before a fresh decision), outstanding-fee
+approval blocks, partial/full payment transitions, item return consistency,
+certificate issuance prerequisites, immutability/revocation/delete/truncate guards
+(including the certificate ID guard exercised with `SET id = DEFAULT`), replacement
+after revocation, certificate subject protection, approved-withdrawal allocation
+binding, withdrawal bed release on update and direct closed insert, terminal
+allocation status, reference-width generation, anonymous-complaint identity guard,
+escalation/rating/status checks, maintenance/notice/notification constraints, audit
+append-only behavior and JSONB containment, settings singleton/range/trigger updates,
+SIS sync/backup consistency, and all four views. Observed expected SQLSTATEs:
+`23505` (unique_violation), `23514` (check_violation), `42501`
+(insufficient_privilege).
 
 A defect found during testing — `block_assignments` was listed in the `updated_at`
 trigger array without an `updated_at` column — was fixed by adding the column to both

@@ -269,7 +269,7 @@ Table blocks {
     `floors BETWEEN 1 AND 20` [name: 'blocks_floors_range']
   }
 
-  Note: 'Dormitory block; single-gender by policy.'
+  Note: 'Dormitory block; single-gender by policy. gender_type changes are rejected when active allocations would conflict.'
 }
 
 Table rooms {
@@ -292,7 +292,8 @@ Table rooms {
     `capacity > 0` [name: 'rooms_capacity_positive']
     `btrim(number) <> ''` [name: 'rooms_number_not_blank']
   }
-}
+
+  Note: 'capacity and block_id changes are rejected when they conflict with active allocations or the target block gender; the target block is share-locked during the check.'
 
 Table block_assignments {
   id bigint [pk, increment]
@@ -331,7 +332,7 @@ Table beds {
     `btrim(label) <> ''` [name: 'beds_label_not_blank']
   }
 
-  Note: 'A single allocatable bed; at most one active allocation per bed is enforced by partial unique index allocations_one_active_per_bed_uidx.'
+  Note: 'A single allocatable bed; at most one active allocation per bed is enforced by partial unique index allocations_one_active_per_bed_uidx. Moving a bed to another room is rejected when an active resident conflicts with the destination block gender.'
 }
 
 // -----------------------------------------------------------------------------
@@ -371,7 +372,7 @@ Table applications {
     `status NOT IN ('approved', 'rejected', 'waitlisted') OR decision_at IS NOT NULL` [name: 'applications_decided_status_has_decision']
   }
 
-  Note: 'Open-application uniqueness is enforced by partial unique indexes applications_one_open_new_uidx and applications_one_open_room_change_uidx. The room-change index covers submitted and under_review only, so an approved change does not block a later request. Approval requires eligibility and no outstanding fees (trigger).'
+  Note: 'Open-application uniqueness is enforced by partial unique indexes applications_one_open_new_uidx and applications_one_open_room_change_uidx. The room-change index covers submitted and under_review only, so an approved change does not block a later request. Approval requires eligibility and no outstanding fees (trigger). Changing student_id without a fresh decision clears prior decision metadata.'
 }
 
 Table allocations {
@@ -398,7 +399,7 @@ Table allocations {
     `end_date IS NULL OR end_date >= start_date` [name: 'allocations_date_order']
   }
 
-  Note: 'Bed occupancy. Partial unique indexes allocations_one_active_per_bed_uidx and allocations_one_active_per_student_uidx prevent double booking. Trigger validates block gender, bed/room state and active enrolment.'
+  Note: 'Bed occupancy. Partial unique indexes allocations_one_active_per_bed_uidx and allocations_one_active_per_student_uidx prevent double booking. Trigger validates block gender, bed/room state and active enrolment. completed/cancelled allocations cannot be reactivated; changing student or bed after a certificate exists is rejected.'
 }
 
 Table issued_items {
@@ -457,7 +458,7 @@ Table withdrawal_requests {
     `status <> 'closed' OR closed_at IS NOT NULL` [name: 'withdrawal_requests_closed_has_time']
   }
 
-  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification.'
+  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved/certificate_issued/closed the allocation_id is fixed; closing (update or direct closed insert) completes the active allocation.'
 }
 
 Table inspections {
@@ -514,7 +515,7 @@ Table clearance_certificates {
     `signature_path IS NULL OR btrim(signature_path) <> ''` [name: 'clearance_certificates_signature_path_not_blank']
   }
 
-  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a passing or resolved inspection. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
+  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a passing or resolved inspection; issuance locks the withdrawal and allocation so the certified subject cannot change concurrently. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
 }
 
 // -----------------------------------------------------------------------------

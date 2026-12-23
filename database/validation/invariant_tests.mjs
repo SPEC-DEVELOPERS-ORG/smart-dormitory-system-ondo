@@ -137,6 +137,35 @@ await expectOk('approval succeeds after fees settled',
   `UPDATE applications SET status='approved', decision_by=$2, decision_at=now() WHERE id=$1`, [app1, admin]);
 await expectFail('decided application cannot move student without a fresh decision',
   `UPDATE applications SET student_id=$2 WHERE id=$1`, [app1, s3], '23514');
+await expectOk('decision notes recorded on approved application',
+  `UPDATE applications SET decision_notes='Approved for Musa' WHERE id=$1`, [app1]);
+await expectOk('approved application moved to another student as submitted clears stale decision',
+  `UPDATE applications SET student_id=$2, status='submitted' WHERE id=$1`, [app1, s3]);
+const app1AfterMove = (await q(
+  `SELECT student_id, status, decision_by, decision_at, decision_notes FROM applications WHERE id=$1`, [app1])).rows[0];
+results.push({
+  name: 'student change without fresh decision clears decision metadata',
+  ok: app1AfterMove.student_id === s3
+      && app1AfterMove.status === 'submitted'
+      && app1AfterMove.decision_by === null
+      && app1AfterMove.decision_at === null
+      && app1AfterMove.decision_notes === null,
+  got: app1AfterMove
+});
+await expectFail('cleared decision metadata cannot be reused for approval',
+  `UPDATE applications SET status='approved' WHERE id=$1`, [app1], '23514');
+await expectOk('fresh decision supplies new metadata and approves replacement student',
+  `UPDATE applications SET status='approved', decision_by=$2, decision_at=now(), decision_notes='Approved for Tunde' WHERE id=$1`, [app1, admin]);
+const app1Fresh = (await q(
+  `SELECT student_id, status, decision_by, decision_notes FROM applications WHERE id=$1`, [app1])).rows[0];
+results.push({
+  name: 'fresh decision metadata retained on new student',
+  ok: app1Fresh.student_id === s3
+      && app1Fresh.status === 'approved'
+      && app1Fresh.decision_by === admin
+      && app1Fresh.decision_notes === 'Approved for Tunde',
+  got: app1Fresh
+});
 
 // Issued items + withdrawal + certificate
 const item = (await q(
@@ -170,17 +199,8 @@ await expectFail('certificate subject: allocation student cannot change',
   `UPDATE allocations SET student_id=$2 WHERE id=$1`, [alloc1, s4], '42501');
 await expectFail('certificate subject: allocation bed cannot change',
   `UPDATE allocations SET bed_id=$2 WHERE id=$1`, [alloc1, bed3], '42501');
-try {
-  await q(`UPDATE clearance_certificates SET id = id + 1000 WHERE id=$1`, [cert.id]);
-  results.push({ name: 'certificate id cannot be changed', ok: false, error: 'unexpected success' });
-} catch (e) {
-  results.push({
-    name: 'certificate id cannot be changed',
-    ok: e.code === '42501' || e.code === '428C9',
-    code: e.code,
-    message: e.message
-  });
-}
+await expectFail('certificate id cannot be changed',
+  `UPDATE clearance_certificates SET id = DEFAULT WHERE id=$1`, [cert.id], '42501');
 await expectFail('certificate core fields immutable',
   `UPDATE clearance_certificates SET pdf_path='/files/tampered.pdf' WHERE id=$1`, [cert.id], '42501');
 await expectOk('certificate revoked once',
@@ -222,6 +242,9 @@ await q(`INSERT INTO issued_items (allocation_id, item_name, item_code, status, 
 await expectFail('certificate rejected with damaged item outstanding',
   `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
    VALUES ($1,'ONDO-CLR-DAMAGE','sha256:damage','/files/clearance/damage.pdf',$2)`, [wr2, admin], '23514');
+await expectOk('damaged locker regularised before testing outstanding fees',
+  `UPDATE issued_items SET status='returned', condition_in='fair', returned_at=now()
+   WHERE allocation_id=$1 AND item_code='LCK-01'`, [alloc2]);
 await q(`INSERT INTO fee_fines (student_id, type, description, amount, recorded_by)
          VALUES ($1,'damage','Unsettled lab fee', 5000.00, $2)`, [s2, admin]);
 await expectFail('certificate rejected while fees outstanding',
@@ -237,6 +260,69 @@ results.push({
   ok: allocAfter.status === 'completed' && allocAfter.end_date !== null,
   got: allocAfter
 });
+
+// Withdrawal <-> allocation binding for approved (but not yet certified) requests
+const alloc4 = (await q(
+  `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`,
+  [s4, bed3, admin])).rows[0].id;
+const wr3 = (await q(
+  `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date)
+   VALUES ($1,'Room change', CURRENT_DATE + 5) RETURNING id`, [alloc4])).rows[0].id;
+await expectOk('draft withdrawal allocation can be reassigned',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr3, alloc3]);
+await expectOk('draft withdrawal allocation reassigned back',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr3, alloc4]);
+await expectOk('third withdrawal approved',
+  `UPDATE withdrawal_requests SET status='approved', approved_by=$2, approved_at=now() WHERE id=$1`, [wr3, admin]);
+await expectFail('approved withdrawal without certificate cannot change allocation',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr3, alloc3], '42501');
+
+// Housing segregation covers bed -> room moves and room -> block moves
+const maleBlock2 = (await q(
+  `INSERT INTO blocks (name, gender_type, floors) VALUES ('Valour Hall','male',3) RETURNING id`)).rows[0].id;
+const rMove = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity) VALUES ($1,1,'V101',2) RETURNING id`,
+  [maleBlock2])).rows[0].id;
+const rF2 = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity) VALUES ($1,1,'H201',2) RETURNING id`,
+  [femaleBlock])).rows[0].id;
+await expectFail('occupied bed cannot move to an incompatible block',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, rF2], '23514');
+await expectOk('occupied bed can move to a compatible block room',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, rMove]);
+await expectOk('compatible bed move reverted',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, r1]);
+await expectOk('vacant bed can move to another block while vacant',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed1, rF2]);
+await expectOk('vacant bed moved back',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed1, r1]);
+await expectFail('room with incompatible active residents cannot move blocks',
+  `UPDATE rooms SET block_id=$2 WHERE id=$1`, [r1, femaleBlock], '23514');
+await expectOk('room with compatible active residents can move blocks',
+  `UPDATE rooms SET block_id=$2 WHERE id=$1`, [r1, maleBlock2]);
+await expectOk('compatible room move reverted',
+  `UPDATE rooms SET block_id=$2 WHERE id=$1`, [r1, maleBlock]);
+
+// A withdrawal inserted directly as closed still releases its allocation
+const s5 = await mkUser('CSC/2023/005', 'Zainab Female', 'student', 'zainab@student.ondo.edu.ng');
+await q(`INSERT INTO students (user_id, department, year, gender)
+         VALUES ($1,'Computer Science',2,'female')`, [s5]);
+const fbed2 = (await q(
+  `INSERT INTO beds (room_id, label) VALUES ($1,'Bed 2') RETURNING id`, [r2])).rows[0].id;
+const alloc5 = (await q(
+  `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`,
+  [s5, fbed2, admin])).rows[0].id;
+await q(
+  `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date, status, approved_by, approved_at, closed_at)
+   VALUES ($1,'Graduated early', CURRENT_DATE, 'closed', $2, now(), now())`, [alloc5, admin]);
+const alloc5After = (await q(`SELECT status, end_date FROM allocations WHERE id=$1`, [alloc5])).rows[0];
+results.push({
+  name: 'inserting a closed withdrawal completes allocation and sets end_date',
+  ok: alloc5After.status === 'completed' && alloc5After.end_date !== null,
+  got: alloc5After
+});
+await expectFail('completed allocation cannot be reactivated',
+  `UPDATE allocations SET status='active' WHERE id=$1`, [alloc5], '23514');
 
 // Complaints anonymity + escalation checks
 await expectFail('anonymous complaint cannot reference a student',

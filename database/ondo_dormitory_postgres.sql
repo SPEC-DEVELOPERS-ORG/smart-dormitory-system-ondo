@@ -848,12 +848,20 @@ DECLARE
     v_student_blacklisted boolean;
     v_active_count        integer;
 BEGIN
+    IF TG_OP = 'UPDATE'
+       AND OLD.status IN ('completed', 'cancelled')
+       AND NEW.status = 'active' THEN
+        RAISE EXCEPTION 'Allocation % is % and cannot be reactivated', NEW.id, OLD.status
+            USING ERRCODE = 'check_violation';
+    END IF;
+
     IF NEW.status <> 'active' THEN
         RETURN NEW;
     END IF;
 
-    -- Lock the room (capacity counter) and share-lock the policy inputs
-    -- (block gender, student gender) so concurrent policy changes serialise.
+    -- Lock the room (capacity counter) and share-lock the bed (location),
+    -- block gender and student gender so concurrent policy changes, bed moves
+    -- and allocations serialise.
     SELECT b.gender_type, bd.status, r.status, r.id, r.capacity,
            s.gender, s.status, s.is_blacklisted
       INTO v_block_gender, v_bed_status, v_room_status, v_room_id, v_room_capacity,
@@ -864,7 +872,7 @@ BEGIN
       JOIN students s ON s.user_id = NEW.student_id
      WHERE bd.id = NEW.bed_id
        FOR UPDATE OF r
-       FOR SHARE OF b, s;
+       FOR SHARE OF bd, b, s;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Bed % or student % does not exist', NEW.bed_id, NEW.student_id
@@ -917,8 +925,13 @@ CREATE TRIGGER trg_allocations_validate
 CREATE FUNCTION fn_guard_block_gender_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.gender_type IS DISTINCT FROM OLD.gender_type
-       AND EXISTS (
+    IF NEW.gender_type IS DISTINCT FROM OLD.gender_type THEN
+        -- Lock the block row before scanning so a concurrent room/bed move
+        -- (which share-locks the destination block) has either committed and
+        -- is visible here, or waits and sees the new designation.
+        PERFORM 1 FROM blocks b WHERE b.id = OLD.id FOR UPDATE;
+
+        IF EXISTS (
             SELECT 1
               FROM allocations a
               JOIN beds bd     ON bd.id = a.bed_id
@@ -927,10 +940,11 @@ BEGIN
              WHERE r.block_id = OLD.id
                AND a.status = 'active'
                AND s.gender <> NEW.gender_type
-       ) THEN
-        RAISE EXCEPTION 'Block % has active allocations incompatible with gender %',
-            OLD.id, NEW.gender_type
-            USING ERRCODE = 'check_violation';
+        ) THEN
+            RAISE EXCEPTION 'Block % has active allocations incompatible with gender %',
+                OLD.id, NEW.gender_type
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
     RETURN NEW;
 END;
@@ -943,8 +957,13 @@ CREATE TRIGGER trg_blocks_guard_gender
 CREATE FUNCTION fn_guard_student_gender_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.gender IS DISTINCT FROM OLD.gender
-       AND EXISTS (
+    IF NEW.gender IS DISTINCT FROM OLD.gender THEN
+        -- Lock the student row before scanning so allocation validation (which
+        -- share-locks the student) has either committed and is visible here,
+        -- or waits and sees the new gender.
+        PERFORM 1 FROM students s WHERE s.user_id = OLD.user_id FOR UPDATE;
+
+        IF EXISTS (
             SELECT 1
               FROM allocations a
               JOIN beds bd     ON bd.id = a.bed_id
@@ -953,10 +972,11 @@ BEGIN
              WHERE a.student_id = OLD.user_id
                AND a.status = 'active'
                AND b.gender_type <> NEW.gender
-       ) THEN
-        RAISE EXCEPTION 'Student % has an active allocation in a block of gender %',
-            OLD.user_id, NEW.gender
-            USING ERRCODE = 'check_violation';
+        ) THEN
+            RAISE EXCEPTION 'Student % has an active allocation in a block of gender %',
+                OLD.user_id, NEW.gender
+                USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
     RETURN NEW;
 END;
@@ -978,6 +998,11 @@ BEGIN
         RETURN NEW;
     END IF;
 
+    -- Lock the room first so allocation validation (which locks the room FOR
+    -- UPDATE) and bed moves (which share-lock the destination room) serialise
+    -- with the capacity and block policy check below.
+    PERFORM 1 FROM rooms r WHERE r.id = OLD.id FOR UPDATE;
+
     SELECT count(*) INTO v_active_count
       FROM allocations a
       JOIN beds bd ON bd.id = a.bed_id
@@ -991,8 +1016,16 @@ BEGIN
     END IF;
 
     IF NEW.block_id IS DISTINCT FROM OLD.block_id THEN
+        -- Share-lock the target block for the remainder of the transaction so
+        -- a concurrent block gender change cannot invalidate this move.
         SELECT b.gender_type INTO v_block_gender
-          FROM blocks b WHERE b.id = NEW.block_id;
+          FROM blocks b
+         WHERE b.id = NEW.block_id
+           FOR SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Block % does not exist', NEW.block_id
+                USING ERRCODE = 'foreign_key_violation';
+        END IF;
 
         SELECT count(*) INTO v_conflict
           FROM allocations a
@@ -1017,18 +1050,82 @@ CREATE TRIGGER trg_rooms_guard_policy
     BEFORE UPDATE OF capacity, block_id ON rooms
     FOR EACH ROW EXECUTE FUNCTION fn_guard_room_policy_change();
 
+-- Moving a bed to another room must not strand an active resident in a block
+-- whose gender designation does not match the student (nor lose a concurrent
+-- allocation or room move).
+CREATE FUNCTION fn_guard_bed_room_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_block_gender gender_type;
+    v_conflict     integer;
+BEGIN
+    IF NEW.room_id IS NOT DISTINCT FROM OLD.room_id THEN
+        RETURN NEW;
+    END IF;
+
+    -- Lock the destination room and block, then the bed row itself, so room
+    -- moves, block re-designation and allocation validation serialise with
+    -- this move before the active allocations are inspected.
+    PERFORM 1 FROM rooms r WHERE r.id = NEW.room_id FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Room % does not exist', NEW.room_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    SELECT b.gender_type INTO v_block_gender
+      FROM rooms r
+      JOIN blocks b ON b.id = r.block_id
+     WHERE r.id = NEW.room_id
+       FOR SHARE OF b;
+
+    PERFORM 1 FROM beds bd WHERE bd.id = OLD.id FOR UPDATE;
+
+    SELECT count(*) INTO v_conflict
+      FROM allocations a
+      JOIN students s ON s.user_id = a.student_id
+     WHERE a.bed_id = OLD.id
+       AND a.status = 'active'
+       AND s.gender <> v_block_gender;
+
+    IF v_conflict > 0 THEN
+        RAISE EXCEPTION 'Bed % has an active allocation incompatible with destination block gender %',
+            OLD.id, v_block_gender
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_beds_guard_room_change
+    BEFORE UPDATE OF room_id ON beds
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_bed_room_change();
+
 -- Unpaid/partially paid fees and ineligibility block approval at the DB boundary.
--- Changing the student on a decided application also requires a fresh decision.
+-- Changing the student on a decided application also requires a fresh decision;
+-- an undecided move clears the previous student's decision metadata.
 CREATE FUNCTION fn_validate_application_approval() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    v_fresh_decision boolean;
 BEGIN
     IF TG_OP = 'UPDATE'
-       AND NEW.student_id IS DISTINCT FROM OLD.student_id
-       AND NEW.status IN ('approved', 'rejected', 'waitlisted')
-       AND NEW.decision_at IS NOT DISTINCT FROM OLD.decision_at THEN
-        RAISE EXCEPTION 'Application % cannot move to student % without a fresh decision',
-            NEW.id, NEW.student_id
-            USING ERRCODE = 'check_violation';
+       AND NEW.student_id IS DISTINCT FROM OLD.student_id THEN
+        v_fresh_decision := NEW.decision_at IS NOT NULL
+                            AND NEW.decision_at IS DISTINCT FROM OLD.decision_at;
+
+        IF NEW.status IN ('approved', 'rejected', 'waitlisted')
+           AND NOT v_fresh_decision THEN
+            RAISE EXCEPTION 'Application % cannot move to student % without a fresh decision',
+                NEW.id, NEW.student_id
+                USING ERRCODE = 'check_violation';
+        END IF;
+
+        IF NOT v_fresh_decision THEN
+            NEW.decision_by := NULL;
+            NEW.decision_at := NULL;
+            NEW.decision_notes := NULL;
+        END IF;
     END IF;
 
     IF NEW.status = 'approved' AND NOT fn_student_is_eligible(NEW.student_id) THEN
@@ -1056,12 +1153,15 @@ DECLARE
     v_allocation_id bigint;
     v_student_id    bigint;
 BEGIN
+    -- Lock both the withdrawal and its allocation so the certified subject
+    -- cannot change between validation and commit; the allocation subject
+    -- guard takes the same withdrawal row lock.
     SELECT w.status, w.clearance_blocked, w.allocation_id, a.student_id
       INTO v_status, v_blocked, v_allocation_id, v_student_id
       FROM withdrawal_requests w
       JOIN allocations a ON a.id = w.allocation_id
      WHERE w.id = NEW.withdrawal_id
-       FOR UPDATE OF w;
+       FOR UPDATE OF w, a;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Withdrawal % does not exist', NEW.withdrawal_id
@@ -1168,18 +1268,20 @@ CREATE TRIGGER trg_clearance_certificates_no_truncate
     BEFORE TRUNCATE ON clearance_certificates
     FOR EACH STATEMENT EXECUTE FUNCTION fn_forbid_certificate_truncate();
 
--- The issued subject is fixed: once a certificate exists, the withdrawal cannot
--- be repointed to another allocation and the allocation cannot change student or
--- bed, so the certificate keeps certifying the same resident and room.
+-- The issued subject is fixed: once a certificate exists (or once a withdrawal
+-- is approved, so closing must complete the same allocation), the withdrawal
+-- cannot be repointed to another allocation. The allocation cannot change
+-- student or bed once a certificate exists.
 CREATE FUNCTION fn_guard_withdrawal_subject() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.allocation_id IS DISTINCT FROM OLD.allocation_id
-       AND EXISTS (
-            SELECT 1 FROM clearance_certificates c
-             WHERE c.withdrawal_id = OLD.id
-       ) THEN
-        RAISE EXCEPTION 'Withdrawal % has an issued certificate; its allocation cannot change',
+       AND (OLD.status IN ('approved', 'certificate_issued', 'closed')
+            OR EXISTS (
+                SELECT 1 FROM clearance_certificates c
+                 WHERE c.withdrawal_id = OLD.id
+            )) THEN
+        RAISE EXCEPTION 'Withdrawal % is approved or has an issued certificate; its allocation cannot change',
             OLD.id USING ERRCODE = 'insufficient_privilege';
     END IF;
     RETURN NEW;
@@ -1192,17 +1294,29 @@ CREATE TRIGGER trg_withdrawal_requests_guard_subject
 
 CREATE FUNCTION fn_guard_allocation_subject() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    v_withdrawal_id bigint;
 BEGIN
-    IF (NEW.student_id IS DISTINCT FROM OLD.student_id
-        OR NEW.bed_id IS DISTINCT FROM OLD.bed_id)
-       AND EXISTS (
-            SELECT 1
-              FROM withdrawal_requests w
-              JOIN clearance_certificates c ON c.withdrawal_id = w.id
-             WHERE w.allocation_id = OLD.id
-       ) THEN
-        RAISE EXCEPTION 'Allocation % has an issued certificate; its student or bed cannot change',
-            OLD.id USING ERRCODE = 'insufficient_privilege';
+    IF NEW.student_id IS DISTINCT FROM OLD.student_id
+       OR NEW.bed_id IS DISTINCT FROM OLD.bed_id THEN
+        -- Serialise with certificate issuance: the issuance guard locks the
+        -- withdrawal FOR UPDATE before validating the allocation subject. The
+        -- same lock here means issuance either sees this committed subject
+        -- change or its certificate is already visible below.
+        SELECT w.id INTO v_withdrawal_id
+          FROM withdrawal_requests w
+         WHERE w.allocation_id = OLD.id
+           FOR UPDATE;
+
+        IF v_withdrawal_id IS NOT NULL
+           AND EXISTS (
+                SELECT 1
+                  FROM clearance_certificates c
+                 WHERE c.withdrawal_id = v_withdrawal_id
+           ) THEN
+            RAISE EXCEPTION 'Allocation % has an issued certificate; its student or bed cannot change',
+                OLD.id USING ERRCODE = 'insufficient_privilege';
+        END IF;
     END IF;
     RETURN NEW;
 END;
@@ -1255,23 +1369,26 @@ CREATE TRIGGER trg_withdrawal_requests_derive_clearance
     FOR EACH ROW EXECUTE FUNCTION fn_derive_withdrawal_clearance();
 
 -- Closing a withdrawal completes the same allocation, releasing the bed so
--- occupancy views and the next resident's booking are correct.
+-- occupancy views and the next resident's booking are correct. A withdrawal
+-- inserted directly in closed status completes its allocation as well.
 CREATE FUNCTION fn_release_allocation_on_close() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.status = 'closed' AND OLD.status IS DISTINCT FROM 'closed' THEN
-        UPDATE allocations
-           SET status = 'completed',
-               end_date = GREATEST(COALESCE(NEW.leave_date, CURRENT_DATE), start_date)
-         WHERE id = NEW.allocation_id
-           AND status = 'active';
+    IF NEW.status = 'closed' THEN
+        IF TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'closed' THEN
+            UPDATE allocations
+               SET status = 'completed',
+                   end_date = GREATEST(COALESCE(NEW.leave_date, CURRENT_DATE), start_date)
+             WHERE id = NEW.allocation_id
+               AND status = 'active';
+        END IF;
     END IF;
     RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER trg_withdrawal_requests_release_allocation
-    AFTER UPDATE OF status ON withdrawal_requests
+    AFTER INSERT OR UPDATE OF status ON withdrawal_requests
     FOR EACH ROW EXECUTE FUNCTION fn_release_allocation_on_close();
 
 CREATE FUNCTION fn_audit_logs_append_only() RETURNS trigger

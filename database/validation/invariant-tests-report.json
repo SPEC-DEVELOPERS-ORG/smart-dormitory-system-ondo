@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-23T14:27:01.581Z",
+  "generatedAt": "2026-12-23T15:42:38.285Z",
   "database": "PostgreSQL (PGlite)",
   "summary": {
-    "tests": 84,
-    "passed": 84,
+    "tests": 105,
+    "passed": 105,
     "failed": 0
   },
   "tests": [
@@ -186,6 +186,49 @@
       "message": "Application 1 cannot move to student 5 without a fresh decision"
     },
     {
+      "name": "decision notes recorded on approved application",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved application moved to another student as submitted clears stale decision",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "student change without fresh decision clears decision metadata",
+      "ok": true,
+      "got": {
+        "student_id": 5,
+        "status": "submitted",
+        "decision_by": null,
+        "decision_at": null,
+        "decision_notes": null
+      }
+    },
+    {
+      "name": "cleared decision metadata cannot be reused for approval",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"applications\" violates check constraint \"applications_decided_status_has_decision\""
+    },
+    {
+      "name": "fresh decision supplies new metadata and approves replacement student",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "fresh decision metadata retained on new student",
+      "ok": true,
+      "got": {
+        "student_id": 5,
+        "status": "approved",
+        "decision_by": 1,
+        "decision_notes": "Approved for Tunde"
+      }
+    },
+    {
       "name": "issued item cannot be returned without return timestamp",
       "ok": true,
       "code": "23514",
@@ -240,7 +283,7 @@
       "ok": true,
       "code": "42501",
       "expectedCode": "42501",
-      "message": "Withdrawal 1 has an issued certificate; its allocation cannot change"
+      "message": "Withdrawal 1 is approved or has an issued certificate; its allocation cannot change"
     },
     {
       "name": "certificate subject: allocation student cannot change",
@@ -259,8 +302,9 @@
     {
       "name": "certificate id cannot be changed",
       "ok": true,
-      "code": "428C9",
-      "message": "column \"id\" can only be updated to DEFAULT"
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 fields are immutable; only revocation is allowed"
     },
     {
       "name": "certificate core fields immutable",
@@ -299,7 +343,7 @@
       "name": "replacement certificate issued after revocation",
       "ok": true,
       "got": {
-        "id": 2,
+        "id": 3,
         "reference_no": "ONDO-CLR-2026-000002"
       }
     },
@@ -342,6 +386,11 @@
       "message": "Allocation 6 has unresolved damaged or lost items"
     },
     {
+      "name": "damaged locker regularised before testing outstanding fees",
+      "ok": true,
+      "got": []
+    },
+    {
       "name": "certificate rejected while fees outstanding",
       "ok": true,
       "code": "23514",
@@ -360,6 +409,87 @@
         "status": "completed",
         "end_date": "2027-01-06T00:00:00.000Z"
       }
+    },
+    {
+      "name": "draft withdrawal allocation can be reassigned",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft withdrawal allocation reassigned back",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "third withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved withdrawal without certificate cannot change allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 3 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "occupied bed cannot move to an incompatible block",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 2 has an active allocation incompatible with destination block gender female"
+    },
+    {
+      "name": "occupied bed can move to a compatible block room",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "compatible bed move reverted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "vacant bed can move to another block while vacant",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "vacant bed moved back",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "room with incompatible active residents cannot move blocks",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 has active allocations incompatible with block gender female"
+    },
+    {
+      "name": "room with compatible active residents can move blocks",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "compatible room move reverted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "inserting a closed withdrawal completes allocation and sets end_date",
+      "ok": true,
+      "got": {
+        "status": "completed",
+        "end_date": "2026-12-23T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "completed allocation cannot be reactivated",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Allocation 10 is completed and cannot be reactivated"
     },
     {
       "name": "anonymous complaint cannot reference a student",
@@ -477,15 +607,15 @@
         {
           "session_timeout_minutes": 30,
           "updated_by": 1,
-          "updated_at": "2026-12-23T14:27:01.562Z"
+          "updated_at": "2026-12-23T15:42:38.254Z"
         }
       ]
     },
     {
       "name": "updated_at trigger replaces stale supplied timestamp",
       "ok": true,
-      "got": "2026-12-23T14:27:01.562Z",
-      "supplied": "2026-12-22T14:27:01.562Z"
+      "got": "2026-12-23T15:42:38.254Z",
+      "supplied": "2026-12-22T15:42:38.254Z"
     },
     {
       "name": "failed sync run requires message",

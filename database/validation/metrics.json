@@ -9,8 +9,8 @@
   "uniqueConstraints": 8,
   "primaryKeys": 23,
   "views": 4,
-  "functions": 20,
-  "triggers": 31,
+  "functions": 21,
+  "triggers": 32,
   "tablesList": [
     "allocations",
     "applications",
