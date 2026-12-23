@@ -371,7 +371,7 @@ Table applications {
     `status NOT IN ('approved', 'rejected', 'waitlisted') OR decision_at IS NOT NULL` [name: 'applications_decided_status_has_decision']
   }
 
-  Note: 'Open-application uniqueness is enforced by partial unique indexes applications_one_open_new_uidx and applications_one_open_room_change_uidx. Approval requires eligibility and no outstanding fees (trigger).'
+  Note: 'Open-application uniqueness is enforced by partial unique indexes applications_one_open_new_uidx and applications_one_open_room_change_uidx. The room-change index covers submitted and under_review only, so an approved change does not block a later request. Approval requires eligibility and no outstanding fees (trigger).'
 }
 
 Table allocations {
@@ -422,7 +422,7 @@ Table issued_items {
 
   checks {
     `btrim(item_name) <> ''` [name: 'issued_items_name_not_blank']
-    `(status = 'issued' AND returned_at IS NULL AND condition_in IS NULL) OR (status = 'returned' AND returned_at IS NOT NULL AND condition_in IN ('good', 'fair')) OR (status = 'damaged' AND returned_at IS NOT NULL AND condition_in = 'damaged') OR (status = 'lost' AND returned_at IS NOT NULL AND condition_in = 'missing')` [name: 'issued_items_return_consistency']
+    `(status = 'issued' AND returned_at IS NULL AND condition_in IS NULL) OR (status = 'returned' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in IN ('good', 'fair')) OR (status = 'damaged' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in = 'damaged') OR (status = 'lost' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in = 'missing')` [name: 'issued_items_return_consistency']
   }
 
   Note: 'Physical unique constraint uses UNIQUE NULLS NOT DISTINCT (allocation_id, item_name, item_code) on PostgreSQL 15+.'
@@ -480,7 +480,7 @@ Table inspections {
 
   checks {
     `result IS NULL OR inspected_at IS NOT NULL` [name: 'inspections_result_needs_time']
-    `NOT damages_resolved OR result = 'issues_found'` [name: 'inspections_resolved_needs_result']
+    `NOT damages_resolved OR (result IS NOT NULL AND result = 'issues_found')` [name: 'inspections_resolved_needs_result']
   }
 
   Note: 'Multiple inspections per withdrawal allow re-inspection after damages are fixed.'
@@ -488,8 +488,8 @@ Table inspections {
 
 Table clearance_certificates {
   id bigint [pk, increment]
-  withdrawal_id bigint [unique, not null]
-  reference_no text [unique, not null, default: `fn_next_clearance_reference()`, note: 'ONDO-CLR-YYYY-NNNNNN.']
+  withdrawal_id bigint [not null, note: 'One active certificate per withdrawal via partial unique index clearance_certificates_one_active_uidx; revoked rows are retained as history.']
+  reference_no text [unique, not null, default: `fn_next_clearance_reference()`, note: 'ONDO-CLR-YYYY-NNNNNN, at least six digits.']
   issued_at timestamptz [not null, default: `now()`]
   qr_payload text [not null]
   content_hash text [not null]
@@ -506,7 +506,7 @@ Table clearance_certificates {
   }
 
   checks {
-    `reference_no ~ '^ONDO-CLR-[0-9]{4}-[0-9]{6}$'` [name: 'clearance_certificates_reference_format']
+    `reference_no ~ '^ONDO-CLR-[0-9]{4}-[0-9]{6,}$'` [name: 'clearance_certificates_reference_format']
     `(revoked_at IS NULL) = (revoke_reason IS NULL)` [name: 'clearance_certificates_revoke_consistency']
     `btrim(qr_payload) <> ''` [name: 'clearance_certificates_qr_payload_not_blank']
     `btrim(content_hash) <> ''` [name: 'clearance_certificates_content_hash_not_blank']
@@ -514,7 +514,7 @@ Table clearance_certificates {
     `signature_path IS NULL OR btrim(signature_path) <> ''` [name: 'clearance_certificates_signature_path_not_blank']
   }
 
-  Note: 'Append-only certificate. Trigger allows only one revocation update and rejects deletes. reference_no default comes from sequence clearance_reference_seq.'
+  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a passing or resolved inspection. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
 }
 
 // -----------------------------------------------------------------------------
@@ -523,7 +523,7 @@ Table clearance_certificates {
 
 Table complaints {
   id bigint [pk, increment]
-  reference_no text [unique, not null, default: `fn_next_complaint_reference()`, note: 'ONDO-CMP-YYYY-NNNNNN.']
+  reference_no text [unique, not null, default: `fn_next_complaint_reference()`, note: 'ONDO-CMP-YYYY-NNNNNN, at least six digits.']
   student_id bigint [note: 'NULL for anonymous complaints.']
   room_id bigint
   category complaint_category [not null]
@@ -550,7 +550,7 @@ Table complaints {
   }
 
   checks {
-    `reference_no ~ '^ONDO-CMP-[0-9]{4}-[0-9]{6}$'` [name: 'complaints_reference_format']
+    `reference_no ~ '^ONDO-CMP-[0-9]{4}-[0-9]{6,}$'` [name: 'complaints_reference_format']
     `btrim(description) <> ''` [name: 'complaints_description_not_blank']
     `NOT is_anonymous OR student_id IS NULL` [name: 'complaints_anonymous_has_no_identity']
     `escalation_level BETWEEN 1 AND 3` [name: 'complaints_escalation_range']

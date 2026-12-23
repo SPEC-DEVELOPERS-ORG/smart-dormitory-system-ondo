@@ -110,8 +110,9 @@ LANGUAGE sql VOLATILE AS $$
     SELECT format(
         'ONDO-CLR-%s-%s',
         to_char(CURRENT_DATE, 'YYYY'),
-        lpad(nextval('clearance_reference_seq')::text, 6, '0')
-    );
+        lpad(s.n::text, GREATEST(6, length(s.n::text)), '0')
+    )
+      FROM (SELECT nextval('clearance_reference_seq') AS n) AS s;
 $$;
 
 CREATE FUNCTION fn_next_complaint_reference() RETURNS text
@@ -119,8 +120,9 @@ LANGUAGE sql VOLATILE AS $$
     SELECT format(
         'ONDO-CMP-%s-%s',
         to_char(CURRENT_DATE, 'YYYY'),
-        lpad(nextval('complaint_reference_seq')::text, 6, '0')
-    );
+        lpad(s.n::text, GREATEST(6, length(s.n::text)), '0')
+    )
+      FROM (SELECT nextval('complaint_reference_seq') AS n) AS s;
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -302,7 +304,7 @@ CREATE UNIQUE INDEX applications_one_open_new_uidx
 CREATE UNIQUE INDEX applications_one_open_room_change_uidx
     ON applications (student_id)
     WHERE application_type = 'room_change'
-      AND status IN ('submitted', 'under_review', 'approved');
+      AND status IN ('submitted', 'under_review');
 
 COMMENT ON TABLE applications IS 'Dormitory application and room-change request workflow.';
 COMMENT ON COLUMN applications.status IS 'approved/rejected/waitlisted require decision_by + decision_at; approval checks eligibility and unpaid fees.';
@@ -356,9 +358,12 @@ CREATE TABLE issued_items (
         UNIQUE NULLS NOT DISTINCT (allocation_id, item_name, item_code),
     CONSTRAINT issued_items_return_consistency CHECK (
         (status = 'issued' AND returned_at IS NULL AND condition_in IS NULL)
-        OR (status = 'returned' AND returned_at IS NOT NULL AND condition_in IN ('good', 'fair'))
-        OR (status = 'damaged' AND returned_at IS NOT NULL AND condition_in = 'damaged')
-        OR (status = 'lost' AND returned_at IS NOT NULL AND condition_in = 'missing')
+        OR (status = 'returned' AND returned_at IS NOT NULL
+            AND condition_in IS NOT NULL AND condition_in IN ('good', 'fair'))
+        OR (status = 'damaged' AND returned_at IS NOT NULL
+            AND condition_in IS NOT NULL AND condition_in = 'damaged')
+        OR (status = 'lost' AND returned_at IS NOT NULL
+            AND condition_in IS NOT NULL AND condition_in = 'missing')
     )
 );
 
@@ -417,16 +422,18 @@ CREATE TABLE inspections (
     CONSTRAINT inspections_result_needs_time
         CHECK (result IS NULL OR inspected_at IS NOT NULL),
     CONSTRAINT inspections_resolved_needs_result
-        CHECK (NOT damages_resolved OR result = 'issues_found')
+        CHECK (NOT damages_resolved
+               OR (result IS NOT NULL AND result = 'issues_found'))
 );
 
 CREATE INDEX inspections_withdrawal_inspected_idx ON inspections (withdrawal_id, inspected_at);
 CREATE INDEX inspections_inspector_idx ON inspections (inspector_id);
 
--- FR-10, FR-11: immutable, QR-verifiable certificate; only one revocation is allowed.
+-- FR-10, FR-11: immutable, QR-verifiable certificate; one active per withdrawal,
+-- and only one revocation is allowed before the row becomes immutable history.
 CREATE TABLE clearance_certificates (
     id             bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    withdrawal_id  bigint      NOT NULL UNIQUE REFERENCES withdrawal_requests (id) ON DELETE RESTRICT,
+    withdrawal_id  bigint      NOT NULL REFERENCES withdrawal_requests (id) ON DELETE RESTRICT,
     reference_no   text        NOT NULL UNIQUE DEFAULT fn_next_clearance_reference(),
     issued_at      timestamptz NOT NULL DEFAULT now(),
     qr_payload     text        NOT NULL,
@@ -438,7 +445,7 @@ CREATE TABLE clearance_certificates (
     revoke_reason  text,
     created_at     timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT clearance_certificates_reference_format
-        CHECK (reference_no ~ '^ONDO-CLR-[0-9]{4}-[0-9]{6}$'),
+        CHECK (reference_no ~ '^ONDO-CLR-[0-9]{4}-[0-9]{6,}$'),
     CONSTRAINT clearance_certificates_revoke_consistency
         CHECK ((revoked_at IS NULL) = (revoke_reason IS NULL)),
     CONSTRAINT clearance_certificates_qr_payload_not_blank CHECK (btrim(qr_payload) <> ''),
@@ -450,8 +457,13 @@ CREATE TABLE clearance_certificates (
 
 CREATE INDEX clearance_certificates_approved_by_idx ON clearance_certificates (approved_by);
 CREATE INDEX clearance_certificates_issued_at_idx ON clearance_certificates (issued_at);
+CREATE INDEX clearance_certificates_withdrawal_idx ON clearance_certificates (withdrawal_id);
+-- One live certificate per withdrawal; revoked rows stay as history so a
+-- replacement can be issued once the prerequisites are met.
+CREATE UNIQUE INDEX clearance_certificates_one_active_uidx
+    ON clearance_certificates (withdrawal_id) WHERE revoked_at IS NULL;
 
-COMMENT ON TABLE clearance_certificates IS 'Append-only clearance proof; updates limited to one revocation, deletes rejected by trigger.';
+COMMENT ON TABLE clearance_certificates IS 'Append-only clearance proof; one active certificate per withdrawal, updates limited to one revocation, deletes and truncates rejected by triggers.';
 COMMENT ON COLUMN clearance_certificates.signature_path IS 'Optional scanned/drawn officer signature image stored with the certificate.';
 
 -- -----------------------------------------------------------------------------
@@ -479,7 +491,7 @@ CREATE TABLE complaints (
     created_at       timestamptz        NOT NULL DEFAULT now(),
     updated_at       timestamptz        NOT NULL DEFAULT now(),
     CONSTRAINT complaints_reference_format
-        CHECK (reference_no ~ '^ONDO-CMP-[0-9]{4}-[0-9]{6}$'),
+        CHECK (reference_no ~ '^ONDO-CMP-[0-9]{4}-[0-9]{6,}$'),
     CONSTRAINT complaints_description_not_blank CHECK (btrim(description) <> ''),
     CONSTRAINT complaints_anonymous_has_no_identity
         CHECK (NOT is_anonymous OR student_id IS NULL),
@@ -820,30 +832,39 @@ COMMENT ON FUNCTION fn_student_is_eligible(bigint) IS
 -- Triggers: allocation guard, approval guard, append-only audit and certificates
 -- -----------------------------------------------------------------------------
 
--- Gender segregation, allocatable bed/room state and active enrolment are enforced
--- in the database so a buggy service layer cannot create an invalid active allocation.
+-- Gender segregation, room capacity, allocatable bed/room state and active
+-- enrolment are enforced in the database so a buggy service layer cannot create
+-- an invalid active allocation.
 CREATE FUNCTION fn_validate_allocation() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     v_block_gender        gender_type;
     v_bed_status          bed_status;
     v_room_status         room_status;
+    v_room_id             bigint;
+    v_room_capacity       smallint;
     v_student_gender      gender_type;
     v_student_status      student_status;
     v_student_blacklisted boolean;
+    v_active_count        integer;
 BEGIN
     IF NEW.status <> 'active' THEN
         RETURN NEW;
     END IF;
 
-    SELECT b.gender_type, bd.status, r.status, s.gender, s.status, s.is_blacklisted
-      INTO v_block_gender, v_bed_status, v_room_status,
+    -- Lock the room (capacity counter) and share-lock the policy inputs
+    -- (block gender, student gender) so concurrent policy changes serialise.
+    SELECT b.gender_type, bd.status, r.status, r.id, r.capacity,
+           s.gender, s.status, s.is_blacklisted
+      INTO v_block_gender, v_bed_status, v_room_status, v_room_id, v_room_capacity,
            v_student_gender, v_student_status, v_student_blacklisted
       FROM beds bd
       JOIN rooms r    ON r.id = bd.room_id
       JOIN blocks b   ON b.id = r.block_id
       JOIN students s ON s.user_id = NEW.student_id
-     WHERE bd.id = NEW.bed_id;
+     WHERE bd.id = NEW.bed_id
+       FOR UPDATE OF r
+       FOR SHARE OF b, s;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Bed % or student % does not exist', NEW.bed_id, NEW.student_id
@@ -871,6 +892,18 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
 
+    SELECT count(*) INTO v_active_count
+      FROM allocations a
+      JOIN beds bd ON bd.id = a.bed_id
+     WHERE bd.room_id = v_room_id
+       AND a.status = 'active'
+       AND (TG_OP = 'INSERT' OR a.id <> NEW.id);
+
+    IF v_active_count >= v_room_capacity THEN
+        RAISE EXCEPTION 'Room % is already at capacity (% beds)', v_room_id, v_room_capacity
+            USING ERRCODE = 'check_violation';
+    END IF;
+
     RETURN NEW;
 END;
 $$;
@@ -879,10 +912,125 @@ CREATE TRIGGER trg_allocations_validate
     BEFORE INSERT OR UPDATE ON allocations
     FOR EACH ROW EXECUTE FUNCTION fn_validate_allocation();
 
+-- Reject housing-policy changes that would strand an active allocation in a
+-- block whose gender designation no longer matches the assigned student.
+CREATE FUNCTION fn_guard_block_gender_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.gender_type IS DISTINCT FROM OLD.gender_type
+       AND EXISTS (
+            SELECT 1
+              FROM allocations a
+              JOIN beds bd     ON bd.id = a.bed_id
+              JOIN rooms r     ON r.id = bd.room_id
+              JOIN students s  ON s.user_id = a.student_id
+             WHERE r.block_id = OLD.id
+               AND a.status = 'active'
+               AND s.gender <> NEW.gender_type
+       ) THEN
+        RAISE EXCEPTION 'Block % has active allocations incompatible with gender %',
+            OLD.id, NEW.gender_type
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_blocks_guard_gender
+    BEFORE UPDATE OF gender_type ON blocks
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_block_gender_change();
+
+CREATE FUNCTION fn_guard_student_gender_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.gender IS DISTINCT FROM OLD.gender
+       AND EXISTS (
+            SELECT 1
+              FROM allocations a
+              JOIN beds bd     ON bd.id = a.bed_id
+              JOIN rooms r     ON r.id = bd.room_id
+              JOIN blocks b    ON b.id = r.block_id
+             WHERE a.student_id = OLD.user_id
+               AND a.status = 'active'
+               AND b.gender_type <> NEW.gender
+       ) THEN
+        RAISE EXCEPTION 'Student % has an active allocation in a block of gender %',
+            OLD.user_id, NEW.gender
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_students_guard_gender
+    BEFORE UPDATE OF gender ON students
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_student_gender_change();
+
+CREATE FUNCTION fn_guard_room_policy_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_active_count integer;
+    v_conflict     integer;
+    v_block_gender gender_type;
+BEGIN
+    IF NEW.capacity IS NOT DISTINCT FROM OLD.capacity
+       AND NEW.block_id IS NOT DISTINCT FROM OLD.block_id THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT count(*) INTO v_active_count
+      FROM allocations a
+      JOIN beds bd ON bd.id = a.bed_id
+     WHERE bd.room_id = OLD.id
+       AND a.status = 'active';
+
+    IF v_active_count > NEW.capacity THEN
+        RAISE EXCEPTION 'Room % has % active allocations; capacity cannot be %',
+            OLD.id, v_active_count, NEW.capacity
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF NEW.block_id IS DISTINCT FROM OLD.block_id THEN
+        SELECT b.gender_type INTO v_block_gender
+          FROM blocks b WHERE b.id = NEW.block_id;
+
+        SELECT count(*) INTO v_conflict
+          FROM allocations a
+          JOIN beds bd    ON bd.id = a.bed_id
+          JOIN students s ON s.user_id = a.student_id
+         WHERE bd.room_id = OLD.id
+           AND a.status = 'active'
+           AND s.gender <> v_block_gender;
+
+        IF v_conflict > 0 THEN
+            RAISE EXCEPTION 'Room % has active allocations incompatible with block gender %',
+                OLD.id, v_block_gender
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_rooms_guard_policy
+    BEFORE UPDATE OF capacity, block_id ON rooms
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_room_policy_change();
+
 -- Unpaid/partially paid fees and ineligibility block approval at the DB boundary.
+-- Changing the student on a decided application also requires a fresh decision.
 CREATE FUNCTION fn_validate_application_approval() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'UPDATE'
+       AND NEW.student_id IS DISTINCT FROM OLD.student_id
+       AND NEW.status IN ('approved', 'rejected', 'waitlisted')
+       AND NEW.decision_at IS NOT DISTINCT FROM OLD.decision_at THEN
+        RAISE EXCEPTION 'Application % cannot move to student % without a fresh decision',
+            NEW.id, NEW.student_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
     IF NEW.status = 'approved' AND NOT fn_student_is_eligible(NEW.student_id) THEN
         RAISE EXCEPTION 'Student % is not eligible for approval (inactive, blacklisted, or outstanding fees)',
             NEW.student_id
@@ -893,8 +1041,77 @@ END;
 $$;
 
 CREATE TRIGGER trg_applications_validate_approval
-    BEFORE INSERT OR UPDATE OF status ON applications
+    BEFORE INSERT OR UPDATE OF status, student_id ON applications
     FOR EACH ROW EXECUTE FUNCTION fn_validate_application_approval();
+
+-- Issuance is the clearance decision: the withdrawal must be approved and
+-- unblocked, fees settled, no damaged/lost items outstanding, and a passing or
+-- resolved inspection on record. Revoked rows stay as history; the partial
+-- unique index allows a replacement certificate for the same withdrawal.
+CREATE FUNCTION fn_validate_certificate_issuance() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_status        withdrawal_status;
+    v_blocked       boolean;
+    v_allocation_id bigint;
+    v_student_id    bigint;
+BEGIN
+    SELECT w.status, w.clearance_blocked, w.allocation_id, a.student_id
+      INTO v_status, v_blocked, v_allocation_id, v_student_id
+      FROM withdrawal_requests w
+      JOIN allocations a ON a.id = w.allocation_id
+     WHERE w.id = NEW.withdrawal_id
+       FOR UPDATE OF w;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Withdrawal % does not exist', NEW.withdrawal_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    IF v_status NOT IN ('approved', 'certificate_issued', 'closed') THEN
+        RAISE EXCEPTION 'Certificate requires an approved withdrawal (status %)', v_status
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF v_blocked THEN
+        RAISE EXCEPTION 'Withdrawal % is clearance-blocked', NEW.withdrawal_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF fn_student_has_outstanding_fees(v_student_id) THEN
+        RAISE EXCEPTION 'Student % has outstanding fees; clearance cannot be certified',
+            v_student_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM issued_items ii
+         WHERE ii.allocation_id = v_allocation_id
+           AND ii.status IN ('damaged', 'lost')
+    ) THEN
+        RAISE EXCEPTION 'Allocation % has unresolved damaged or lost items', v_allocation_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+          FROM inspections i
+         WHERE i.withdrawal_id = NEW.withdrawal_id
+           AND (i.result = 'pass'
+                OR (i.result = 'issues_found' AND i.damages_resolved))
+    ) THEN
+        RAISE EXCEPTION 'Withdrawal % has no passing or resolved inspection', NEW.withdrawal_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_clearance_certificates_validate_issuance
+    BEFORE INSERT ON clearance_certificates
+    FOR EACH ROW EXECUTE FUNCTION fn_validate_certificate_issuance();
 
 -- Certificates are immutable once issued; revocation is the only allowed update.
 CREATE FUNCTION fn_guard_certificate_update() RETURNS trigger
@@ -905,7 +1122,8 @@ BEGIN
             USING ERRCODE = 'insufficient_privilege';
     END IF;
 
-    IF NEW.reference_no  IS DISTINCT FROM OLD.reference_no
+    IF NEW.id            IS DISTINCT FROM OLD.id
+       OR NEW.reference_no  IS DISTINCT FROM OLD.reference_no
        OR NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id
        OR NEW.issued_at     IS DISTINCT FROM OLD.issued_at
        OR NEW.qr_payload    IS DISTINCT FROM OLD.qr_payload
@@ -930,6 +1148,14 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION fn_forbid_certificate_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'clearance_certificates cannot be truncated; revoke instead'
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$;
+
 CREATE TRIGGER trg_clearance_certificates_guard
     BEFORE UPDATE ON clearance_certificates
     FOR EACH ROW EXECUTE FUNCTION fn_guard_certificate_update();
@@ -937,6 +1163,116 @@ CREATE TRIGGER trg_clearance_certificates_guard
 CREATE TRIGGER trg_clearance_certificates_no_delete
     BEFORE DELETE ON clearance_certificates
     FOR EACH ROW EXECUTE FUNCTION fn_forbid_certificate_delete();
+
+CREATE TRIGGER trg_clearance_certificates_no_truncate
+    BEFORE TRUNCATE ON clearance_certificates
+    FOR EACH STATEMENT EXECUTE FUNCTION fn_forbid_certificate_truncate();
+
+-- The issued subject is fixed: once a certificate exists, the withdrawal cannot
+-- be repointed to another allocation and the allocation cannot change student or
+-- bed, so the certificate keeps certifying the same resident and room.
+CREATE FUNCTION fn_guard_withdrawal_subject() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.allocation_id IS DISTINCT FROM OLD.allocation_id
+       AND EXISTS (
+            SELECT 1 FROM clearance_certificates c
+             WHERE c.withdrawal_id = OLD.id
+       ) THEN
+        RAISE EXCEPTION 'Withdrawal % has an issued certificate; its allocation cannot change',
+            OLD.id USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_withdrawal_requests_guard_subject
+    BEFORE UPDATE OF allocation_id ON withdrawal_requests
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_withdrawal_subject();
+
+CREATE FUNCTION fn_guard_allocation_subject() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF (NEW.student_id IS DISTINCT FROM OLD.student_id
+        OR NEW.bed_id IS DISTINCT FROM OLD.bed_id)
+       AND EXISTS (
+            SELECT 1
+              FROM withdrawal_requests w
+              JOIN clearance_certificates c ON c.withdrawal_id = w.id
+             WHERE w.allocation_id = OLD.id
+       ) THEN
+        RAISE EXCEPTION 'Allocation % has an issued certificate; its student or bed cannot change',
+            OLD.id USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_allocations_guard_subject
+    BEFORE UPDATE OF student_id, bed_id ON allocations
+    FOR EACH ROW EXECUTE FUNCTION fn_guard_allocation_subject();
+
+-- Derive the clearance flag from fee and damage records whenever a withdrawal
+-- enters an approved state, so a stale false flag cannot bypass the check.
+CREATE FUNCTION fn_derive_withdrawal_clearance() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_student_id bigint;
+    v_blocked    boolean;
+BEGIN
+    IF NEW.status NOT IN ('approved', 'certificate_issued', 'closed') THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT a.student_id INTO v_student_id
+      FROM allocations a
+     WHERE a.id = NEW.allocation_id;
+
+    v_blocked := fn_student_has_outstanding_fees(v_student_id)
+                 OR EXISTS (
+                        SELECT 1
+                          FROM issued_items ii
+                         WHERE ii.allocation_id = NEW.allocation_id
+                           AND ii.status IN ('damaged', 'lost')
+                    );
+
+    IF v_blocked THEN
+        NEW.clearance_blocked := true;
+        NEW.blocked_reason := COALESCE(
+            NEW.blocked_reason,
+            'Outstanding fees or unresolved damaged/lost items');
+    ELSE
+        NEW.clearance_blocked := false;
+        NEW.blocked_reason := NULL;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_withdrawal_requests_derive_clearance
+    BEFORE INSERT OR UPDATE OF status ON withdrawal_requests
+    FOR EACH ROW EXECUTE FUNCTION fn_derive_withdrawal_clearance();
+
+-- Closing a withdrawal completes the same allocation, releasing the bed so
+-- occupancy views and the next resident's booking are correct.
+CREATE FUNCTION fn_release_allocation_on_close() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status = 'closed' AND OLD.status IS DISTINCT FROM 'closed' THEN
+        UPDATE allocations
+           SET status = 'completed',
+               end_date = GREATEST(COALESCE(NEW.leave_date, CURRENT_DATE), start_date)
+         WHERE id = NEW.allocation_id
+           AND status = 'active';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_withdrawal_requests_release_allocation
+    AFTER UPDATE OF status ON withdrawal_requests
+    FOR EACH ROW EXECUTE FUNCTION fn_release_allocation_on_close();
 
 CREATE FUNCTION fn_audit_logs_append_only() RETURNS trigger
 LANGUAGE plpgsql AS $$

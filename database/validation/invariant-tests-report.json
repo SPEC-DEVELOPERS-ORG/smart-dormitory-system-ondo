@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-20T12:41:54.161Z",
+  "generatedAt": "2026-12-23T14:27:01.581Z",
   "database": "PostgreSQL (PGlite)",
   "summary": {
-    "tests": 57,
-    "passed": 57,
+    "tests": 84,
+    "passed": 84,
     "failed": 0
   },
   "tests": [
@@ -91,6 +91,39 @@
       "message": "Bed 2 is not allocatable (status maintenance)"
     },
     {
+      "name": "maintenance bed returned to available",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "room capacity cannot be exceeded",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 is already at capacity (2 beds)"
+    },
+    {
+      "name": "block gender cannot change while active allocations conflict",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Block 1 has active allocations incompatible with gender female"
+    },
+    {
+      "name": "student gender cannot change while an active allocation conflicts",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 3 has an active allocation in a block of gender female"
+    },
+    {
+      "name": "room capacity cannot drop below active allocations",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 has 2 active allocations; capacity cannot be 1"
+    },
+    {
       "name": "one open new application per student/year",
       "ok": true,
       "code": "23505",
@@ -146,7 +179,21 @@
       "got": []
     },
     {
+      "name": "decided application cannot move student without a fresh decision",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Application 1 cannot move to student 5 without a fresh decision"
+    },
+    {
       "name": "issued item cannot be returned without return timestamp",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"issued_items\" violates check constraint \"issued_items_return_consistency\""
+    },
+    {
+      "name": "returned item requires non-null condition_in",
       "ok": true,
       "code": "23514",
       "expectedCode": "23514",
@@ -165,6 +212,13 @@
       "got": []
     },
     {
+      "name": "resolved damages require issues_found result",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"inspections\" violates check constraint \"inspections_resolved_needs_result\""
+    },
+    {
       "name": "withdrawal without inspection cannot be certificate_issued (needs approval)",
       "ok": true,
       "code": "23514",
@@ -180,6 +234,33 @@
       "name": "inspection pass recorded",
       "ok": true,
       "got": []
+    },
+    {
+      "name": "certificate subject: withdrawal allocation cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 1 has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "certificate subject: allocation student cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 2 has an issued certificate; its student or bed cannot change"
+    },
+    {
+      "name": "certificate subject: allocation bed cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 2 has an issued certificate; its student or bed cannot change"
+    },
+    {
+      "name": "certificate id cannot be changed",
+      "ok": true,
+      "code": "428C9",
+      "message": "column \"id\" can only be updated to DEFAULT"
     },
     {
       "name": "certificate core fields immutable",
@@ -206,6 +287,79 @@
       "code": "42501",
       "expectedCode": "42501",
       "message": "Certificate ONDO-CLR-2026-000001 cannot be deleted; revoke it instead"
+    },
+    {
+      "name": "certificate truncate blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "clearance_certificates cannot be truncated; revoke instead"
+    },
+    {
+      "name": "replacement certificate issued after revocation",
+      "ok": true,
+      "got": {
+        "id": 2,
+        "reference_no": "ONDO-CLR-2026-000002"
+      }
+    },
+    {
+      "name": "second active certificate rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"clearance_certificates_one_active_uidx\""
+    },
+    {
+      "name": "certificate rejected for draft withdrawal",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Certificate requires an approved withdrawal (status draft)"
+    },
+    {
+      "name": "second withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected without qualifying inspection",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 2 has no passing or resolved inspection"
+    },
+    {
+      "name": "second inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected with damaged item outstanding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Allocation 6 has unresolved damaged or lost items"
+    },
+    {
+      "name": "certificate rejected while fees outstanding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 4 has outstanding fees; clearance cannot be certified"
+    },
+    {
+      "name": "withdrawal closed",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "closing withdrawal completes allocation and sets end_date",
+      "ok": true,
+      "got": {
+        "status": "completed",
+        "end_date": "2027-01-06T00:00:00.000Z"
+      }
     },
     {
       "name": "anonymous complaint cannot reference a student",
@@ -319,7 +473,19 @@
     {
       "name": "system_settings valid update + updated_at trigger",
       "ok": true,
-      "got": []
+      "got": [
+        {
+          "session_timeout_minutes": 30,
+          "updated_by": 1,
+          "updated_at": "2026-12-23T14:27:01.562Z"
+        }
+      ]
+    },
+    {
+      "name": "updated_at trigger replaces stale supplied timestamp",
+      "ok": true,
+      "got": "2026-12-23T14:27:01.562Z",
+      "supplied": "2026-12-22T14:27:01.562Z"
     },
     {
       "name": "failed sync run requires message",
@@ -361,6 +527,21 @@
     },
     {
       "name": "backup succeeded with file metadata",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "clearance reference does not truncate a seven-digit suffix",
+      "ok": true,
+      "got": "ONDO-CLR-2026-1000000"
+    },
+    {
+      "name": "complaint reference does not truncate a seven-digit suffix",
+      "ok": true,
+      "got": "ONDO-CMP-2026-1000000"
+    },
+    {
+      "name": "seven-digit complaint reference accepted by format check",
       "ok": true,
       "got": []
     }

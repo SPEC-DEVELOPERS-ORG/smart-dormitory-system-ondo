@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import fs from 'node:fs';
 
-const sql = fs.readFileSync('C:/Users/abene/ondo-database/ondo_dormitory_postgres.sql', 'utf8');
+const sql = fs.readFileSync(new URL('../ondo_dormitory_postgres.sql', import.meta.url), 'utf8');
 const db = new PGlite();
 await db.exec(sql);
 
@@ -41,10 +41,12 @@ const proctor = await mkUser('STF-001', 'Peter Proctor', 'proctor', 'proctor@ond
 const s1 = await mkUser('CSC/2023/001', 'Musa Male', 'student', 'musa@student.ondo.edu.ng');
 const s2 = await mkUser('CSC/2023/002', 'Ngozi Female', 'student', 'ngozi@student.ondo.edu.ng');
 const s3 = await mkUser('CSC/2023/003', 'Tunde Male', 'student', 'tunde@student.ondo.edu.ng');
+const s4 = await mkUser('CSC/2023/004', 'Ada Male', 'student', 'ada@student.ondo.edu.ng');
 
 await q(`INSERT INTO students (user_id, department, year, gender) VALUES ($1,'Computer Science',2,'male')`, [s1]);
 await q(`INSERT INTO students (user_id, department, year, gender) VALUES ($1,'Computer Science',2,'female')`, [s2]);
 await q(`INSERT INTO students (user_id, department, year, gender) VALUES ($1,'Electrical Engineering',3,'male')`, [s3]);
+await q(`INSERT INTO students (user_id, department, year, gender) VALUES ($1,'Electrical Engineering',3,'male')`, [s4]);
 
 // Case-insensitive email uniqueness
 await expectFail('duplicate email differing by case rejected',
@@ -66,6 +68,7 @@ await expectFail('duplicate room number in block rejected',
 const bed1 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed 1') RETURNING id`, [r1])).rows[0].id;
 const bed2 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed 2') RETURNING id`, [r1])).rows[0].id;
 const fbed1 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed 1') RETURNING id`, [r2])).rows[0].id;
+const bed3 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed 3') RETURNING id`, [r1])).rows[0].id;
 
 // Block assignments (active uniqueness via partial index)
 await expectOk('proctor assigned to male block', `INSERT INTO block_assignments (user_id, block_id) VALUES ($1,$2)`, [proctor, maleBlock]);
@@ -88,6 +91,18 @@ await expectOk('bed placed in maintenance', `UPDATE beds SET status='maintenance
 await expectFail('maintenance bed not allocatable',
   `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3)`, [s3, bed2, admin], '23514');
 const alloc2 = (await q(`INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`, [s2, fbed1, admin])).rows[0].id;
+
+// Room capacity and housing-policy coordination
+await expectOk('maintenance bed returned to available', `UPDATE beds SET status='available' WHERE id=$1`, [bed2]);
+const alloc3 = (await q(`INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`, [s3, bed2, admin])).rows[0].id;
+await expectFail('room capacity cannot be exceeded',
+  `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3)`, [s4, bed3, admin], '23514');
+await expectFail('block gender cannot change while active allocations conflict',
+  `UPDATE blocks SET gender_type='female' WHERE id=$1`, [maleBlock], '23514');
+await expectFail('student gender cannot change while an active allocation conflicts',
+  `UPDATE students SET gender='female' WHERE user_id=$1`, [s1], '23514');
+await expectFail('room capacity cannot drop below active allocations',
+  `UPDATE rooms SET capacity=1 WHERE id=$1`, [r1], '23514');
 
 // Applications
 const app1 = (await q(
@@ -120,18 +135,24 @@ await expectOk('fee marked paid with paid_at',
   `UPDATE fee_fines SET status='paid', amount_paid=15000, paid_at=now() WHERE id=$1`, [fine]);
 await expectOk('approval succeeds after fees settled',
   `UPDATE applications SET status='approved', decision_by=$2, decision_at=now() WHERE id=$1`, [app1, admin]);
+await expectFail('decided application cannot move student without a fresh decision',
+  `UPDATE applications SET student_id=$2 WHERE id=$1`, [app1, s3], '23514');
 
 // Issued items + withdrawal + certificate
 const item = (await q(
   `INSERT INTO issued_items (allocation_id, item_name, item_code) VALUES ($1,'Mattress','MAT-01') RETURNING id`, [alloc1])).rows[0].id;
 await expectFail('issued item cannot be returned without return timestamp',
   `UPDATE issued_items SET status='returned', condition_in='good' WHERE id=$1`, [item], '23514');
+await expectFail('returned item requires non-null condition_in',
+  `UPDATE issued_items SET status='returned', returned_at=now(), condition_in=NULL WHERE id=$1`, [item], '23514');
 await expectFail('duplicate active application ID semantics: unique issued item',
   `INSERT INTO issued_items (allocation_id, item_name, item_code) VALUES ($1,'Mattress','MAT-01')`, [alloc1], '23505');
 await expectOk('issued item returned in fair condition',
   `UPDATE issued_items SET status='returned', condition_in='fair', returned_at=now() WHERE id=$1`, [item]);
 const wr = (await q(
   `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date) VALUES ($1,'Graduating', CURRENT_DATE + 14) RETURNING id`, [alloc1])).rows[0].id;
+await expectFail('resolved damages require issues_found result',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, damages_resolved) VALUES ($1,$2,true)`, [wr, proctor], '23514');
 await expectFail('withdrawal without inspection cannot be certificate_issued (needs approval)',
   `UPDATE withdrawal_requests SET status='certificate_issued' WHERE id=$1`, [wr], '23514');
 await expectOk('withdrawal approved',
@@ -143,6 +164,23 @@ const cert = (await q(
    VALUES ($1,'ONDO-CLR-PAYLOAD','sha256:abcdef','/files/clearance/cert.pdf','/files/signatures/officer.png',$2) RETURNING id, reference_no`,
   [wr, admin])).rows[0];
 const certNo = cert.reference_no;
+await expectFail('certificate subject: withdrawal allocation cannot change',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr, alloc3], '42501');
+await expectFail('certificate subject: allocation student cannot change',
+  `UPDATE allocations SET student_id=$2 WHERE id=$1`, [alloc1, s4], '42501');
+await expectFail('certificate subject: allocation bed cannot change',
+  `UPDATE allocations SET bed_id=$2 WHERE id=$1`, [alloc1, bed3], '42501');
+try {
+  await q(`UPDATE clearance_certificates SET id = id + 1000 WHERE id=$1`, [cert.id]);
+  results.push({ name: 'certificate id cannot be changed', ok: false, error: 'unexpected success' });
+} catch (e) {
+  results.push({
+    name: 'certificate id cannot be changed',
+    ok: e.code === '42501' || e.code === '428C9',
+    code: e.code,
+    message: e.message
+  });
+}
 await expectFail('certificate core fields immutable',
   `UPDATE clearance_certificates SET pdf_path='/files/tampered.pdf' WHERE id=$1`, [cert.id], '42501');
 await expectOk('certificate revoked once',
@@ -151,6 +189,54 @@ await expectFail('second revocation/update blocked',
   `UPDATE clearance_certificates SET revoke_reason='Again' WHERE id=$1`, [cert.id], '42501');
 await expectFail('certificate delete blocked',
   `DELETE FROM clearance_certificates WHERE id=$1`, [cert.id], '42501');
+await expectFail('certificate truncate blocked',
+  `TRUNCATE clearance_certificates`, [], '42501');
+const cert2 = (await q(
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-PAYLOAD-2','sha256:replacement','/files/clearance/cert-2.pdf',$2) RETURNING id, reference_no`,
+  [wr, admin])).rows[0];
+results.push({
+  name: 'replacement certificate issued after revocation',
+  ok: cert2.id !== cert.id && cert2.reference_no !== certNo,
+  got: cert2
+});
+await expectFail('second active certificate rejected',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-PAYLOAD-3','sha256:third','/files/clearance/cert-3.pdf',$2)`, [wr, admin], '23505');
+
+// Certificate issuance prerequisites
+const wr2 = (await q(
+  `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date) VALUES ($1,'Transfer', CURRENT_DATE + 7) RETURNING id`, [alloc2])).rows[0].id;
+await expectFail('certificate rejected for draft withdrawal',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-DRAFT','sha256:draft','/files/clearance/draft.pdf',$2)`, [wr2, admin], '23514');
+await expectOk('second withdrawal approved',
+  `UPDATE withdrawal_requests SET status='approved', approved_by=$2, approved_at=now() WHERE id=$1`, [wr2, admin]);
+await expectFail('certificate rejected without qualifying inspection',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-NOINSPECT','sha256:noinspect','/files/clearance/noinspect.pdf',$2)`, [wr2, admin], '23514');
+await expectOk('second inspection pass recorded',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, inspected_at, result) VALUES ($1,$2,now(),'pass')`, [wr2, proctor]);
+await q(`INSERT INTO issued_items (allocation_id, item_name, item_code, status, condition_in, returned_at)
+         VALUES ($1,'Locker','LCK-01','damaged','damaged',now())`, [alloc2]);
+await expectFail('certificate rejected with damaged item outstanding',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-DAMAGE','sha256:damage','/files/clearance/damage.pdf',$2)`, [wr2, admin], '23514');
+await q(`INSERT INTO fee_fines (student_id, type, description, amount, recorded_by)
+         VALUES ($1,'damage','Unsettled lab fee', 5000.00, $2)`, [s2, admin]);
+await expectFail('certificate rejected while fees outstanding',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-FEES','sha256:fees','/files/clearance/fees.pdf',$2)`, [wr2, admin], '23514');
+
+// Closing the withdrawal releases the bed
+await expectOk('withdrawal closed',
+  `UPDATE withdrawal_requests SET status='closed', closed_at=now() WHERE id=$1`, [wr]);
+const allocAfter = (await q(`SELECT status, end_date FROM allocations WHERE id=$1`, [alloc1])).rows[0];
+results.push({
+  name: 'closing withdrawal completes allocation and sets end_date',
+  ok: allocAfter.status === 'completed' && allocAfter.end_date !== null,
+  got: allocAfter
+});
 
 // Complaints anonymity + escalation checks
 await expectFail('anonymous complaint cannot reference a student',
@@ -198,9 +284,22 @@ await expectFail('system_settings timeout range enforced',
   `UPDATE system_settings SET session_timeout_minutes = 4 WHERE id=1`, [], '23514');
 await expectFail('system_settings max_upload range enforced',
   `UPDATE system_settings SET max_upload_mb = 50 WHERE id=1`, [], '23514');
-await expectOk('system_settings valid update + updated_at trigger',
-  `UPDATE system_settings SET session_timeout_minutes = 30, updated_by=$1 WHERE id=1`, [admin]);
-const ss = await q(`SELECT session_timeout_minutes, updated_by, updated_at > now() - interval '1 minute' AS fresh FROM system_settings`);
+const staleUpdatedAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
+const ssUpdate = await expectOk('system_settings valid update + updated_at trigger',
+  `UPDATE system_settings SET session_timeout_minutes = 30, updated_by=$1, updated_at=$2
+   WHERE id=1 RETURNING session_timeout_minutes, updated_by, updated_at`,
+  [admin, staleUpdatedAt]);
+const ss = ssUpdate?.rows?.[0];
+const gotUpdatedAtMs = ss?.updated_at instanceof Date
+  ? ss.updated_at.getTime()
+  : Date.parse(ss?.updated_at);
+results.push({
+  name: 'updated_at trigger replaces stale supplied timestamp',
+  ok: ss !== undefined && Number.isFinite(gotUpdatedAtMs)
+      && gotUpdatedAtMs > staleUpdatedAt.getTime(),
+  got: ss?.updated_at,
+  supplied: staleUpdatedAt
+});
 const run = (await q(
   `INSERT INTO sis_sync_runs (mode, triggered_by) VALUES ('manual',$1) RETURNING id`, [admin])).rows[0].id;
 await expectFail('failed sync run requires message',
@@ -225,6 +324,25 @@ for (const v of ['v_bed_occupancy', 'v_room_occupancy', 'v_withdrawal_overview',
   views[v] = (await q(`SELECT count(*)::int AS n FROM ${v}`)).rows[0].n;
 }
 
+// Reference generators must not truncate once the sequence passes six digits
+await q(`SELECT setval('clearance_reference_seq', 999999, true)`);
+await q(`SELECT setval('complaint_reference_seq', 999999, true)`);
+const wideClearance = (await q(`SELECT fn_next_clearance_reference() AS ref`)).rows[0].ref;
+const wideComplaint = (await q(`SELECT fn_next_complaint_reference() AS ref`)).rows[0].ref;
+results.push({
+  name: 'clearance reference does not truncate a seven-digit suffix',
+  ok: /^ONDO-CLR-\d{4}-\d{7}$/.test(wideClearance),
+  got: wideClearance
+});
+results.push({
+  name: 'complaint reference does not truncate a seven-digit suffix',
+  ok: /^ONDO-CMP-\d{4}-\d{7}$/.test(wideComplaint),
+  got: wideComplaint
+});
+await expectOk('seven-digit complaint reference accepted by format check',
+  `INSERT INTO complaints (reference_no, category, description, is_anonymous)
+   VALUES ($1,'other','Reference width check',true)`, [wideComplaint]);
+
 // Print compact report
 const failed = results.filter(r => !r.ok);
 const passed = results.filter(r => r.ok);
@@ -232,7 +350,7 @@ console.log(JSON.stringify({
   tests: results.length, passed: passed.length, failed: failed.length,
   failedDetails: failed,
   eligibilityWhileUnpaid: elig1.rows[0],
-  settings: ss.rows[0],
+  settings: ss,
   views,
   sample: {
     certificateReference: certNo,
@@ -240,5 +358,5 @@ console.log(JSON.stringify({
   },
   failureCodesObserved: [...new Set(results.filter(r => r.code).map(r => `${r.code}`))].sort()
 }, null, 2));
-fs.writeFileSync('C:/Users/abene/ondo-database/invariant-tests-report.json', JSON.stringify({ generatedAt: new Date().toISOString(), database: 'PostgreSQL (PGlite)', summary: { tests: results.length, passed: passed.length, failed: failed.length }, tests: results }, null, 2));
+fs.writeFileSync(new URL('./invariant-tests-report.json', import.meta.url), JSON.stringify({ generatedAt: new Date().toISOString(), database: 'PostgreSQL (PGlite)', summary: { tests: results.length, passed: passed.length, failed: failed.length }, tests: results }, null, 2));
 process.exit(failed.length ? 1 : 0);
