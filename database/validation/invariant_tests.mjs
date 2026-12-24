@@ -276,6 +276,22 @@ await expectOk('third withdrawal approved',
   `UPDATE withdrawal_requests SET status='approved', approved_by=$2, approved_at=now() WHERE id=$1`, [wr3, admin]);
 await expectFail('approved withdrawal without certificate cannot change allocation',
   `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr3, alloc3], '42501');
+await expectOk('approved withdrawal can return to draft retaining its approval metadata',
+  `UPDATE withdrawal_requests SET status='draft' WHERE id=$1`, [wr3]);
+const wr3Draft = (await q(
+  `SELECT status, allocation_id, approved_by, approved_at FROM withdrawal_requests WHERE id=$1`, [wr3])).rows[0];
+results.push({
+  name: 'draft transition preserves approval metadata and approved allocation',
+  ok: wr3Draft.status === 'draft'
+      && wr3Draft.allocation_id === alloc4
+      && wr3Draft.approved_by === admin
+      && wr3Draft.approved_at !== null,
+  got: wr3Draft
+});
+await expectFail('approved withdrawal returned to draft cannot change allocation',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wr3, alloc3], '42501');
+await expectFail('approval metadata cannot be cleared to evade allocation binding',
+  `UPDATE withdrawal_requests SET approved_by=NULL, approved_at=NULL WHERE id=$1`, [wr3], '23514');
 
 // Housing segregation covers bed -> room moves and room -> block moves
 const maleBlock2 = (await q(

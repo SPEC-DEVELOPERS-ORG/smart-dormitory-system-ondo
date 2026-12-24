@@ -1303,15 +1303,26 @@ CREATE TRIGGER trg_clearance_certificates_no_truncate
     BEFORE TRUNCATE ON clearance_certificates
     FOR EACH STATEMENT EXECUTE FUNCTION fn_forbid_certificate_truncate();
 
--- The issued subject is fixed: once a certificate exists (or once a withdrawal
--- is approved, so closing must complete the same allocation), the withdrawal
--- cannot be repointed to another allocation. The allocation cannot change
--- student or bed once a certificate exists.
+-- The issued subject is fixed: once a withdrawal is approved (even if its
+-- status later changes) or has a certificate, it cannot be repointed to
+-- another allocation. Approval metadata is sticky so an approved withdrawal
+-- cannot erase the evidence binding it to its allocation. The allocation cannot
+-- change student or bed once a certificate exists.
 CREATE FUNCTION fn_guard_withdrawal_subject() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    -- Approval metadata is preserved once recorded; clearing it would erase the
+    -- approved-allocation binding before the closure check below runs.
+    IF (OLD.approved_by IS NOT NULL OR OLD.approved_at IS NOT NULL)
+       AND (NEW.approved_by IS NULL OR NEW.approved_at IS NULL) THEN
+        RAISE EXCEPTION 'Withdrawal % has approval metadata that cannot be cleared',
+            OLD.id USING ERRCODE = 'check_violation';
+    END IF;
+
     IF NEW.allocation_id IS DISTINCT FROM OLD.allocation_id
        AND (OLD.status IN ('approved', 'certificate_issued', 'closed')
+            OR OLD.approved_by IS NOT NULL
+            OR OLD.approved_at IS NOT NULL
             OR EXISTS (
                 SELECT 1 FROM clearance_certificates c
                  WHERE c.withdrawal_id = OLD.id
@@ -1324,7 +1335,7 @@ END;
 $$;
 
 CREATE TRIGGER trg_withdrawal_requests_guard_subject
-    BEFORE UPDATE OF allocation_id ON withdrawal_requests
+    BEFORE UPDATE OF allocation_id, approved_by, approved_at ON withdrawal_requests
     FOR EACH ROW EXECUTE FUNCTION fn_guard_withdrawal_subject();
 
 CREATE FUNCTION fn_guard_allocation_subject() RETURNS trigger

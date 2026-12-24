@@ -21,7 +21,7 @@ v0.1.0 migration (`001_init_schema.sql`).
 | `screenshots/01b-er-area-application-occupancy.png` | DB Mastermind filtered to `application_and_occupancy` (relationships readable). |
 | `screenshots/02-sql-model.png` | The canonical SQL model opened in a DB Mastermind SQL tab. |
 | `validation/schema_audit.txt` | `designing-databases` audit output (0 findings). |
-| `validation/invariant-tests-report.json` | Results of 106 database invariant tests run against the schema. |
+| `validation/invariant-tests-report.json` | Results of 110 database invariant tests run against the schema. |
 | `validation/metrics.json` | Object counts measured from the executed PostgreSQL catalog. |
 | `validation/invariant_tests.mjs` | Reproducible PGlite test script (requires `@electric-sql/pglite`). |
 
@@ -153,8 +153,9 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
      allocation while validating the resident, and the allocation-subject guard takes
      the same withdrawal lock, so the certified student/bed cannot change
      concurrently. Once a certificate exists the allocation cannot change student or
-     bed, and once a withdrawal is approved (even before certification) it cannot be
-     repointed to another allocation; draft/submitted withdrawals remain reassignable.
+     bed, and once a withdrawal is approved it cannot be repointed to another
+     allocation even if its status later returns to draft; approval metadata cannot
+     be cleared. Never-approved draft/submitted withdrawals remain reassignable.
    - Closing a withdrawal completes its active allocation and sets `end_date`, so the
      bed is released to occupancy reporting and the next resident. This release runs
      for both a status update and a withdrawal inserted directly as `closed`.
@@ -247,10 +248,10 @@ helper functions.
 | `designing-databases` / `schema_audit.py --engine postgres` | **Parsed 23 table(s); 0 finding(s).** (was 13 findings on v0.1.0: 12 FK001 errors + 1 COL005 info) |
 | `pglast` (PostgreSQL parser) | Canonical SQL parses OK |
 | PGlite execution | Full script executed cleanly in one transaction |
-| Invariant test suite (`validation/invariant_tests.mjs`) | **106 passed / 106**, 0 failed; 0 unexpected error codes |
+| Invariant test suite (`validation/invariant_tests.mjs`) | **110 passed / 110**, 0 failed; 0 unexpected error codes |
 | DB Mastermind 1.6.0.0 | Model loaded: 0 parse errors, 23 tables in all five areas; SQL file opened in a SQL tab |
 
-The 106 invariant tests cover: case-insensitive email uniqueness, hierarchy
+The 110 invariant tests cover: case-insensitive email uniqueness, hierarchy
 uniqueness, active block-assignment uniqueness, gender segregation, room-capacity
 limits, housing-policy change guards (including occupied bed/room block moves both
 incompatible and compatible, and rejection of an occupied bed move into a full
@@ -261,7 +262,8 @@ approval blocks, partial/full payment transitions, item return consistency,
 certificate issuance prerequisites, immutability/revocation/delete/truncate guards
 (including the certificate ID guard exercised with `SET id = DEFAULT`), replacement
 after revocation, certificate subject protection, approved-withdrawal allocation
-binding, withdrawal bed release on update and direct closed insert, terminal
+binding (including return to draft and blocking metadata clearing), withdrawal bed
+release on update and direct closed insert, terminal
 allocation status, reference-width generation, anonymous-complaint identity guard,
 escalation/rating/status checks, maintenance/notice/notification constraints, audit
 append-only behavior and JSONB containment, settings singleton/range/trigger updates,

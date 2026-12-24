@@ -294,6 +294,7 @@ Table rooms {
   }
 
   Note: 'capacity and block_id changes are rejected when they conflict with active allocations or the target block gender; the target block is share-locked during the check.'
+}
 
 Table block_assignments {
   id bigint [pk, increment]
@@ -458,7 +459,7 @@ Table withdrawal_requests {
     `status <> 'closed' OR closed_at IS NOT NULL` [name: 'withdrawal_requests_closed_has_time']
   }
 
-  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved/certificate_issued/closed the allocation_id is fixed; closing (update or direct closed insert) completes the active allocation.'
+  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved (even if the status later changes) or certified, the allocation_id is fixed and approval metadata cannot be cleared; closing (update or direct closed insert) completes the active allocation.'
 }
 
 Table inspections {

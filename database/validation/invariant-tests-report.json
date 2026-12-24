@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-24T08:09:58.772Z",
+  "generatedAt": "2026-12-24T20:50:45.791Z",
   "database": "PostgreSQL (PGlite)",
   "summary": {
-    "tests": 106,
-    "passed": 106,
+    "tests": 110,
+    "passed": 110,
     "failed": 0
   },
   "tests": [
@@ -433,6 +433,35 @@
       "message": "Withdrawal 3 is approved or has an issued certificate; its allocation cannot change"
     },
     {
+      "name": "approved withdrawal can return to draft retaining its approval metadata",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft transition preserves approval metadata and approved allocation",
+      "ok": true,
+      "got": {
+        "status": "draft",
+        "allocation_id": 9,
+        "approved_by": 1,
+        "approved_at": "2026-12-24T20:50:45.709Z"
+      }
+    },
+    {
+      "name": "approved withdrawal returned to draft cannot change allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 3 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "approval metadata cannot be cleared to evade allocation binding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 3 has approval metadata that cannot be cleared"
+    },
+    {
       "name": "occupied bed cannot move to an incompatible block",
       "ok": true,
       "code": "23514",
@@ -614,15 +643,15 @@
         {
           "session_timeout_minutes": 30,
           "updated_by": 1,
-          "updated_at": "2026-12-24T08:09:58.689Z"
+          "updated_at": "2026-12-24T20:50:45.764Z"
         }
       ]
     },
     {
       "name": "updated_at trigger replaces stale supplied timestamp",
       "ok": true,
-      "got": "2026-12-24T08:09:58.689Z",
-      "supplied": "2026-12-23T08:09:58.688Z"
+      "got": "2026-12-24T20:50:45.764Z",
+      "supplied": "2026-12-23T20:50:45.764Z"
     },
     {
       "name": "failed sync run requires message",
