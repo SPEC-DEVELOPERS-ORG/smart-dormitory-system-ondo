@@ -1163,24 +1163,44 @@ CREATE TRIGGER trg_applications_validate_approval
 CREATE FUNCTION fn_validate_certificate_issuance() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-    v_status        withdrawal_status;
-    v_blocked       boolean;
-    v_allocation_id bigint;
-    v_student_id    bigint;
+    v_status               withdrawal_status;
+    v_blocked              boolean;
+    v_allocation_id        bigint;
+    v_locked_allocation_id bigint;
+    v_student_id           bigint;
 BEGIN
-    -- Lock both the withdrawal and its allocation so the certified subject
-    -- cannot change between validation and commit; the allocation subject
-    -- guard takes the same withdrawal row lock.
-    SELECT w.status, w.clearance_blocked, w.allocation_id, a.student_id
-      INTO v_status, v_blocked, v_allocation_id, v_student_id
-      FROM withdrawal_requests w
-      JOIN allocations a ON a.id = w.allocation_id
-     WHERE w.id = NEW.withdrawal_id
-       FOR UPDATE OF w, a;
+    -- Lock both the allocation and the withdrawal so the certified subject
+    -- cannot change between validation and commit. Acquire the allocation
+    -- lock first and the withdrawal lock second, matching
+    -- fn_guard_allocation_subject, so the two paths always use one lock order.
+    SELECT a.id, a.student_id
+      INTO v_locked_allocation_id, v_student_id
+      FROM allocations a
+     WHERE a.id = (SELECT w.allocation_id
+                     FROM withdrawal_requests w
+                    WHERE w.id = NEW.withdrawal_id)
+       FOR UPDATE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Withdrawal % does not exist', NEW.withdrawal_id
             USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    SELECT w.status, w.clearance_blocked, w.allocation_id
+      INTO v_status, v_blocked, v_allocation_id
+      FROM withdrawal_requests w
+     WHERE w.id = NEW.withdrawal_id
+       FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Withdrawal % does not exist', NEW.withdrawal_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    IF v_allocation_id IS DISTINCT FROM v_locked_allocation_id THEN
+        RAISE EXCEPTION 'Withdrawal % changed allocation concurrently; retry certificate issuance',
+            NEW.withdrawal_id
+            USING ERRCODE = 'serialization_failure';
     END IF;
 
     IF v_status NOT IN ('approved', 'certificate_issued', 'closed') THEN
@@ -1314,10 +1334,12 @@ DECLARE
 BEGIN
     IF NEW.student_id IS DISTINCT FROM OLD.student_id
        OR NEW.bed_id IS DISTINCT FROM OLD.bed_id THEN
-        -- Serialise with certificate issuance: the issuance guard locks the
-        -- withdrawal FOR UPDATE before validating the allocation subject. The
-        -- same lock here means issuance either sees this committed subject
-        -- change or its certificate is already visible below.
+        -- Serialise with certificate issuance using the same lock order as
+        -- fn_validate_certificate_issuance: allocation first, withdrawal
+        -- second. The withdrawal lock makes the certificate check below run
+        -- after any in-flight issuance commits or rolls back.
+        PERFORM 1 FROM allocations a WHERE a.id = OLD.id FOR UPDATE;
+
         SELECT w.id INTO v_withdrawal_id
           FROM withdrawal_requests w
          WHERE w.allocation_id = OLD.id
