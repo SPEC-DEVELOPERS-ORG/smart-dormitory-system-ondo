@@ -292,6 +292,18 @@ await expectOk('occupied bed can move to a compatible block room',
   `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, rMove]);
 await expectOk('compatible bed move reverted',
   `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, r1]);
+const s6 = await mkUser('CSC/2023/006', 'Sule Male', 'student', 'sule@student.ondo.edu.ng');
+await q(`INSERT INTO students (user_id, department, year, gender)
+         VALUES ($1,'Computer Science',2,'male')`, [s6]);
+const rFull = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity) VALUES ($1,2,'V201',1) RETURNING id`,
+  [maleBlock2])).rows[0].id;
+const fullBed = (await q(
+  `INSERT INTO beds (room_id, label) VALUES ($1,'Bed 1') RETURNING id`, [rFull])).rows[0].id;
+await q(`INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3)`,
+  [s6, fullBed, admin]);
+await expectFail('occupied bed cannot move into a full same-gender room',
+  `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed2, rFull], '23514');
 await expectOk('vacant bed can move to another block while vacant',
   `UPDATE beds SET room_id=$2 WHERE id=$1`, [bed1, rF2]);
 await expectOk('vacant bed moved back',

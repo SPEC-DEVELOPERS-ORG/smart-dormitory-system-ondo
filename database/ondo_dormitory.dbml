@@ -332,7 +332,7 @@ Table beds {
     `btrim(label) <> ''` [name: 'beds_label_not_blank']
   }
 
-  Note: 'A single allocatable bed; at most one active allocation per bed is enforced by partial unique index allocations_one_active_per_bed_uidx. Moving a bed to another room is rejected when an active resident conflicts with the destination block gender.'
+  Note: 'A single allocatable bed; at most one active allocation per bed is enforced by partial unique index allocations_one_active_per_bed_uidx. Moving a bed to another room is rejected when an active resident conflicts with the destination block gender or the move would exceed destination room capacity.'
 }
 
 // -----------------------------------------------------------------------------

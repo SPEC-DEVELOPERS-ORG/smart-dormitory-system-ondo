@@ -21,7 +21,7 @@ v0.1.0 migration (`001_init_schema.sql`).
 | `screenshots/01b-er-area-application-occupancy.png` | DB Mastermind filtered to `application_and_occupancy` (relationships readable). |
 | `screenshots/02-sql-model.png` | The canonical SQL model opened in a DB Mastermind SQL tab. |
 | `validation/schema_audit.txt` | `designing-databases` audit output (0 findings). |
-| `validation/invariant-tests-report.json` | Results of 105 database invariant tests run against the schema. |
+| `validation/invariant-tests-report.json` | Results of 106 database invariant tests run against the schema. |
 | `validation/metrics.json` | Object counts measured from the executed PostgreSQL catalog. |
 | `validation/invariant_tests.mjs` | Reproducible PGlite test script (requires `@electric-sql/pglite`). |
 
@@ -117,11 +117,12 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
    - `blocks.gender_type`, `students.gender`, `rooms.capacity`, `rooms.block_id` and
      `beds.room_id` changes are rejected when they would conflict with an active
      allocation, so the booking guard and the policy writers share one rule -
-     including moving an occupied bed or a room with residents between blocks.
-   - The policy guards lock the row they read (target block/room share locks, own
-     row exclusive locks) to serialise with the allocation guard and with each
-     other, so a concurrent gender, capacity, room or bed move cannot invalidate a
-     committed result.
+     including moving an occupied bed or a room with residents between blocks, and
+     moving an occupied bed into a full room even of the same gender.
+   - The policy guards lock the row they read (target block share locks, target/
+     destination room exclusive locks, own row exclusive locks) to serialise with
+     the allocation guard and with each other, so a concurrent gender, capacity,
+     room or bed move cannot invalidate a committed result.
    - `completed` and `cancelled` allocations are terminal; an allocation cannot be
      reactivated after close-out.
 3. **Applications**
@@ -246,13 +247,14 @@ helper functions.
 | `designing-databases` / `schema_audit.py --engine postgres` | **Parsed 23 table(s); 0 finding(s).** (was 13 findings on v0.1.0: 12 FK001 errors + 1 COL005 info) |
 | `pglast` (PostgreSQL parser) | Canonical SQL parses OK |
 | PGlite execution | Full script executed cleanly in one transaction |
-| Invariant test suite (`validation/invariant_tests.mjs`) | **105 passed / 105**, 0 failed; 0 unexpected error codes |
+| Invariant test suite (`validation/invariant_tests.mjs`) | **106 passed / 106**, 0 failed; 0 unexpected error codes |
 | DB Mastermind 1.6.0.0 | Model loaded: 0 parse errors, 23 tables in all five areas; SQL file opened in a SQL tab |
 
-The 105 invariant tests cover: case-insensitive email uniqueness, hierarchy
+The 106 invariant tests cover: case-insensitive email uniqueness, hierarchy
 uniqueness, active block-assignment uniqueness, gender segregation, room-capacity
 limits, housing-policy change guards (including occupied bed/room block moves both
-incompatible and compatible), double-booking prevention, maintenance-bed rejection,
+incompatible and compatible, and rejection of an occupied bed move into a full
+same-gender room), double-booking prevention, maintenance-bed rejection,
 application open-uniqueness, approval-decision checks and student-change protection
 (including clearing stale decision metadata before a fresh decision), outstanding-fee
 approval blocks, partial/full payment transitions, item return consistency,

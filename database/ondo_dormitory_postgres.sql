@@ -1056,29 +1056,44 @@ CREATE TRIGGER trg_rooms_guard_policy
 CREATE FUNCTION fn_guard_bed_room_change() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-    v_block_gender gender_type;
-    v_conflict     integer;
+    v_block_gender       gender_type;
+    v_conflict           integer;
+    v_room_capacity      smallint;
+    v_destination_active integer;
 BEGIN
     IF NEW.room_id IS NOT DISTINCT FROM OLD.room_id THEN
         RETURN NEW;
     END IF;
 
-    -- Lock the destination room and block, then the bed row itself, so room
-    -- moves, block re-designation and allocation validation serialise with
-    -- this move before the active allocations are inspected.
-    PERFORM 1 FROM rooms r WHERE r.id = NEW.room_id FOR SHARE;
+    -- Lock the destination room FOR UPDATE (it is the capacity counter) and
+    -- share-lock its block, then lock the bed row itself, so room moves, block
+    -- re-designation and allocation validation serialise with this move before
+    -- the destination capacity and gender are inspected.
+    SELECT r.capacity, b.gender_type
+      INTO v_room_capacity, v_block_gender
+      FROM rooms r
+      JOIN blocks b ON b.id = r.block_id
+     WHERE r.id = NEW.room_id
+       FOR UPDATE OF r
+       FOR SHARE OF b;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Room % does not exist', NEW.room_id
             USING ERRCODE = 'foreign_key_violation';
     END IF;
 
-    SELECT b.gender_type INTO v_block_gender
-      FROM rooms r
-      JOIN blocks b ON b.id = r.block_id
-     WHERE r.id = NEW.room_id
-       FOR SHARE OF b;
-
     PERFORM 1 FROM beds bd WHERE bd.id = OLD.id FOR UPDATE;
+
+    SELECT count(*) INTO v_destination_active
+      FROM allocations a
+      JOIN beds bd ON bd.id = a.bed_id
+     WHERE a.status = 'active'
+       AND (bd.room_id = NEW.room_id OR bd.id = OLD.id);
+
+    IF v_destination_active > v_room_capacity THEN
+        RAISE EXCEPTION 'Room % would hold % active allocations after move; capacity is %',
+            NEW.room_id, v_destination_active, v_room_capacity
+            USING ERRCODE = 'check_violation';
+    END IF;
 
     SELECT count(*) INTO v_conflict
       FROM allocations a

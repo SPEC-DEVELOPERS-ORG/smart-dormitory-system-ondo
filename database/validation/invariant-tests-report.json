@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-23T15:42:38.285Z",
+  "generatedAt": "2026-12-24T08:09:58.772Z",
   "database": "PostgreSQL (PGlite)",
   "summary": {
-    "tests": 105,
-    "passed": 105,
+    "tests": 106,
+    "passed": 106,
     "failed": 0
   },
   "tests": [
@@ -407,7 +407,7 @@
       "ok": true,
       "got": {
         "status": "completed",
-        "end_date": "2027-01-06T00:00:00.000Z"
+        "end_date": "2027-01-07T00:00:00.000Z"
       }
     },
     {
@@ -450,6 +450,13 @@
       "got": []
     },
     {
+      "name": "occupied bed cannot move into a full same-gender room",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 6 would hold 2 active allocations after move; capacity is 1"
+    },
+    {
       "name": "vacant bed can move to another block while vacant",
       "ok": true,
       "got": []
@@ -481,7 +488,7 @@
       "ok": true,
       "got": {
         "status": "completed",
-        "end_date": "2026-12-23T00:00:00.000Z"
+        "end_date": "2026-12-24T00:00:00.000Z"
       }
     },
     {
@@ -489,7 +496,7 @@
       "ok": true,
       "code": "23514",
       "expectedCode": "23514",
-      "message": "Allocation 10 is completed and cannot be reactivated"
+      "message": "Allocation 11 is completed and cannot be reactivated"
     },
     {
       "name": "anonymous complaint cannot reference a student",
@@ -607,15 +614,15 @@
         {
           "session_timeout_minutes": 30,
           "updated_by": 1,
-          "updated_at": "2026-12-23T15:42:38.254Z"
+          "updated_at": "2026-12-24T08:09:58.689Z"
         }
       ]
     },
     {
       "name": "updated_at trigger replaces stale supplied timestamp",
       "ok": true,
-      "got": "2026-12-23T15:42:38.254Z",
-      "supplied": "2026-12-22T15:42:38.254Z"
+      "got": "2026-12-24T08:09:58.689Z",
+      "supplied": "2026-12-23T08:09:58.688Z"
     },
     {
       "name": "failed sync run requires message",
