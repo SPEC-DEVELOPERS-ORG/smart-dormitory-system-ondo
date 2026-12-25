@@ -1,0 +1,937 @@
+// =============================================================================
+// ONDO — Online Dormitory System · PostgreSQL logical / ER model (v1.0.0)
+// Source of truth for the ER diagram in DB Mastermind and dbdiagram.io.
+// Physical details (expression/partial indexes, triggers, functions, views and
+// seed settings) live in ondo_dormitory_postgres.sql.
+// Conventions: plural snake_case tables, BIGINT identity keys, TIMESTAMPTZ
+// events, NUMERIC(12,2) money in NGN.
+// =============================================================================
+
+Enum user_role {
+  student
+  dormitory_officer
+  proctor
+  store_keeper
+  registrar
+  system_admin
+}
+
+Enum gender_type {
+  male
+  female
+}
+
+Enum student_status {
+  active
+  graduated
+  withdrawn
+  suspended
+}
+
+Enum room_status {
+  available
+  occupied
+  maintenance
+  out_of_service
+}
+
+Enum bed_status {
+  available
+  occupied
+  maintenance
+  retired
+}
+
+Enum application_type {
+  new
+  room_change
+}
+
+Enum application_status {
+  submitted
+  under_review
+  approved
+  waitlisted
+  rejected
+  cancelled
+}
+
+Enum allocation_status {
+  active
+  completed
+  cancelled
+}
+
+Enum item_condition {
+  good
+  fair
+  damaged
+  missing
+}
+
+Enum item_status {
+  issued
+  returned
+  damaged
+  lost
+}
+
+Enum withdrawal_status {
+  draft
+  submitted
+  inspection_scheduled
+  inspected
+  issues_found
+  resolved
+  approved
+  certificate_issued
+  closed
+  rejected
+  cancelled
+}
+
+Enum inspection_result {
+  pass
+  issues_found
+  failed
+}
+
+Enum complaint_category {
+  noise
+  cleanliness
+  safety
+  damage
+  behavior
+  plumbing
+  electrical
+  furniture
+  key
+  other
+}
+
+Enum complaint_status {
+  open
+  in_progress
+  escalated
+  resolved
+  closed
+  reopened
+}
+
+Enum maintenance_category {
+  plumbing
+  electricity
+  furniture
+  internet
+  cleanliness
+  other
+}
+
+Enum maintenance_status {
+  open
+  in_progress
+  resolved
+  closed
+}
+
+Enum fee_type {
+  accommodation
+  damage
+  late_payment
+  key_replacement
+  other
+}
+
+Enum fee_status {
+  unpaid
+  partially_paid
+  paid
+  waived
+}
+
+Enum notice_audience {
+  all
+  students
+  staff
+  block
+}
+
+Enum notification_channel {
+  in_app
+  email
+  sms
+}
+
+Enum notification_status {
+  pending
+  sent
+  failed
+  read
+}
+
+Enum sis_sync_mode {
+  manual
+  scheduled
+}
+
+Enum sis_sync_status {
+  running
+  succeeded
+  completed_with_errors
+  failed
+}
+
+Enum backup_type {
+  automatic
+  manual
+}
+
+Enum backup_status {
+  running
+  succeeded
+  failed
+}
+
+// -----------------------------------------------------------------------------
+// Identity and people
+// -----------------------------------------------------------------------------
+
+Table users {
+  id bigint [pk, increment]
+  university_id text [unique, not null, note: 'Login identifier issued by the university (staff or student format).']
+  full_name text [not null]
+  role user_role [not null]
+  email text [not null]
+  phone text
+  password_hash text [not null, note: 'Argon2id or bcrypt hash; plaintext is never stored or logged.']
+  is_active boolean [not null, default: true]
+  failed_login_attempts smallint [not null, default: 0]
+  locked_until timestamptz
+  last_login_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    role [name: 'users_role_idx']
+  }
+
+  checks {
+    `university_id ~ '^[A-Za-z0-9/-]{4,32}$'` [name: 'users_university_id_format']
+    `email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'` [name: 'users_email_format']
+    `btrim(full_name) <> ''` [name: 'users_full_name_not_blank']
+    `failed_login_attempts >= 0` [name: 'users_failed_login_attempts_non_negative']
+  }
+
+  Note: 'All authenticatable actors. Case-insensitive email uniqueness (users_email_lower_uidx) and the lockout threshold from system_settings are enforced physically. Users are deactivated, never deleted.'
+}
+
+Table students {
+  user_id bigint [pk, note: '1:1 extension of users for role student.']
+  department text [not null]
+  year smallint [not null, note: '1..6']
+  gender gender_type [not null, note: 'Drives block gender segregation.']
+  special_needs text
+  distance_from_campus_km numeric(5,1) [note: 'Allocation priority input.']
+  status student_status [not null, default: 'active']
+  is_blacklisted boolean [not null, default: false]
+  blacklist_reason text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    status [name: 'students_status_idx']
+  }
+
+  checks {
+    `btrim(department) <> ''` [name: 'students_department_not_blank']
+    `year BETWEEN 1 AND 6` [name: 'students_year_range']
+    `distance_from_campus_km IS NULL OR distance_from_campus_km >= 0` [name: 'students_distance_non_negative']
+    `NOT is_blacklisted OR blacklist_reason IS NOT NULL` [name: 'students_blacklist_reason_required']
+  }
+
+  Note: 'Dormitory profile of a student user (1:1 with users).'
+}
+
+// -----------------------------------------------------------------------------
+// Physical hierarchy
+// -----------------------------------------------------------------------------
+
+Table blocks {
+  id bigint [pk, increment]
+  name text [unique, not null]
+  gender_type gender_type [not null]
+  floors smallint [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  checks {
+    `btrim(name) <> ''` [name: 'blocks_name_not_blank']
+    `floors BETWEEN 1 AND 20` [name: 'blocks_floors_range']
+  }
+
+  Note: 'Dormitory block; single-gender by policy. gender_type changes are rejected when active allocations would conflict.'
+}
+
+Table rooms {
+  id bigint [pk, increment]
+  block_id bigint [not null]
+  floor smallint [not null]
+  number text [not null]
+  capacity smallint [not null]
+  status room_status [not null, default: 'available']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (block_id, number) [unique, name: 'rooms_block_number_unique']
+    status [name: 'rooms_status_idx']
+  }
+
+  checks {
+    `floor >= 0` [name: 'rooms_floor_non_negative']
+    `capacity > 0` [name: 'rooms_capacity_positive']
+    `btrim(number) <> ''` [name: 'rooms_number_not_blank']
+  }
+
+  Note: 'capacity and block_id changes are rejected when they conflict with active allocations or the target block gender; the target block is share-locked during the check.'
+}
+
+Table block_assignments {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  block_id bigint [not null]
+  assigned_at timestamptz [not null, default: `now()`]
+  ended_at timestamptz [note: 'NULL means active assignment.']
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, block_id) [name: 'block_assignments_user_block_idx']
+    block_id [name: 'block_assignments_block_idx']
+  }
+
+  checks {
+    `ended_at IS NULL OR ended_at > assigned_at` [name: 'block_assignments_period_valid']
+  }
+
+  Note: 'Proctor to block assignments used for routing inspections and complaints. One active assignment per staff/block is enforced by partial unique index block_assignments_one_active_uidx.'
+}
+
+Table beds {
+  id bigint [pk, increment]
+  room_id bigint [not null]
+  label text [not null]
+  status bed_status [not null, default: 'available']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (room_id, label) [unique, name: 'beds_room_label_unique']
+    status [name: 'beds_status_idx']
+  }
+
+  checks {
+    `btrim(label) <> ''` [name: 'beds_label_not_blank']
+  }
+
+  Note: 'A single allocatable bed; at most one active allocation per bed is enforced by partial unique index allocations_one_active_per_bed_uidx. Moving a bed to another room is rejected when an active resident conflicts with the destination block gender or the move would exceed destination room capacity.'
+}
+
+// -----------------------------------------------------------------------------
+// Application, occupancy, withdrawal and clearance
+// -----------------------------------------------------------------------------
+
+Table applications {
+  id bigint [pk, increment]
+  student_id bigint [not null]
+  academic_year text [not null, note: 'Format YYYY/YYYY.']
+  application_type application_type [not null, default: 'new']
+  preferred_roommate_id bigint
+  requested_room_id bigint
+  reason text
+  doc_path text
+  status application_status [not null, default: 'submitted']
+  submitted_at timestamptz [not null, default: `now()`]
+  decision_by bigint
+  decision_at timestamptz
+  decision_notes text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, academic_year) [name: 'applications_student_year_idx']
+    (status, submitted_at) [name: 'applications_status_submitted_idx']
+    preferred_roommate_id [name: 'applications_preferred_roommate_idx']
+    requested_room_id [name: 'applications_requested_room_idx']
+    decision_by [name: 'applications_decision_by_idx']
+  }
+
+  checks {
+    `academic_year ~ '^[0-9]{4}/[0-9]{4}$'` [name: 'applications_academic_year_format']
+    `preferred_roommate_id IS NULL OR preferred_roommate_id <> student_id` [name: 'applications_no_self_roommate']
+    `application_type <> 'room_change' OR requested_room_id IS NOT NULL` [name: 'applications_room_change_needs_room']
+    `decision_at IS NULL OR decision_by IS NOT NULL` [name: 'applications_decision_consistency']
+    `status NOT IN ('approved', 'rejected', 'waitlisted') OR decision_at IS NOT NULL` [name: 'applications_decided_status_has_decision']
+  }
+
+  Note: 'Open-application uniqueness is enforced by partial unique indexes applications_one_open_new_uidx and applications_one_open_room_change_uidx. The room-change index covers submitted and under_review only, so an approved change does not block a later request. Approval requires eligibility and no outstanding fees (trigger). Changing student_id without a fresh decision clears prior decision metadata.'
+}
+
+Table allocations {
+  id bigint [pk, increment]
+  student_id bigint [not null]
+  bed_id bigint [not null]
+  application_id bigint
+  start_date date [not null, default: `CURRENT_DATE`]
+  end_date date
+  status allocation_status [not null, default: 'active']
+  allocated_by bigint
+  notes text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, status) [name: 'allocations_student_status_idx']
+    (bed_id, status) [name: 'allocations_bed_status_idx']
+    application_id [name: 'allocations_application_idx']
+    allocated_by [name: 'allocations_allocated_by_idx']
+  }
+
+  checks {
+    `end_date IS NULL OR end_date >= start_date` [name: 'allocations_date_order']
+  }
+
+  Note: 'Bed occupancy. Partial unique indexes allocations_one_active_per_bed_uidx and allocations_one_active_per_student_uidx prevent double booking. Trigger validates block gender, bed/room state and active enrolment. completed/cancelled allocations cannot be reactivated; changing student or bed after a certificate exists is rejected.'
+}
+
+Table issued_items {
+  id bigint [pk, increment]
+  allocation_id bigint [not null]
+  item_name text [not null, note: 'Bed, mattress, locker or key.']
+  item_code text
+  condition_out item_condition [not null, default: 'good']
+  condition_in item_condition
+  status item_status [not null, default: 'issued']
+  issued_at timestamptz [not null, default: `now()`]
+  returned_at timestamptz
+  notes text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (allocation_id, item_name, item_code) [unique, name: 'issued_items_allocation_item_unique']
+    (allocation_id, status) [name: 'issued_items_allocation_status_idx']
+  }
+
+  checks {
+    `btrim(item_name) <> ''` [name: 'issued_items_name_not_blank']
+    `(status = 'issued' AND returned_at IS NULL AND condition_in IS NULL) OR (status = 'returned' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in IN ('good', 'fair')) OR (status = 'damaged' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in = 'damaged') OR (status = 'lost' AND returned_at IS NOT NULL AND condition_in IS NOT NULL AND condition_in = 'missing')` [name: 'issued_items_return_consistency']
+  }
+
+  Note: 'Physical unique constraint uses UNIQUE NULLS NOT DISTINCT (allocation_id, item_name, item_code) on PostgreSQL 15+.'
+}
+
+Table withdrawal_requests {
+  id bigint [pk, increment]
+  allocation_id bigint [unique, not null, note: 'One withdrawal request per allocation.']
+  reason text [not null]
+  leave_date date [not null]
+  status withdrawal_status [not null, default: 'draft']
+  clearance_blocked boolean [not null, default: false]
+  blocked_reason text
+  submitted_at timestamptz
+  approved_by bigint
+  approved_at timestamptz
+  closed_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, leave_date) [name: 'withdrawal_requests_status_leave_idx']
+    approved_by [name: 'withdrawal_requests_approved_by_idx']
+  }
+
+  checks {
+    `btrim(reason) <> ''` [name: 'withdrawal_requests_reason_not_blank']
+    `NOT clearance_blocked OR blocked_reason IS NOT NULL` [name: 'withdrawal_requests_blocked_reason_required']
+    `approved_at IS NULL OR approved_by IS NOT NULL` [name: 'withdrawal_requests_approver_consistency']
+    `status NOT IN ('approved', 'certificate_issued', 'closed') OR (approved_at IS NOT NULL AND approved_by IS NOT NULL)` [name: 'withdrawal_requests_approved_status_has_approval']
+    `NOT clearance_blocked OR status NOT IN ('approved', 'certificate_issued', 'closed')` [name: 'withdrawal_requests_not_blocked_when_approved']
+    `status <> 'closed' OR closed_at IS NOT NULL` [name: 'withdrawal_requests_closed_has_time']
+  }
+
+  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved (even if the status later changes) or certified, the allocation_id is fixed, approval metadata cannot be cleared, and the allocation cannot switch to another resident or bed; closing (update or direct closed insert) completes the active allocation.'
+}
+
+Table inspections {
+  id bigint [pk, increment]
+  withdrawal_id bigint [not null]
+  inspector_id bigint [not null]
+  scheduled_for timestamptz
+  inspected_at timestamptz
+  result inspection_result
+  notes text
+  photo_paths text[] [not null, default: `'{}'`]
+  damages_resolved boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (withdrawal_id, inspected_at) [name: 'inspections_withdrawal_inspected_idx']
+    inspector_id [name: 'inspections_inspector_idx']
+  }
+
+  checks {
+    `result IS NULL OR inspected_at IS NOT NULL` [name: 'inspections_result_needs_time']
+    `NOT damages_resolved OR (result IS NOT NULL AND result = 'issues_found')` [name: 'inspections_resolved_needs_result']
+  }
+
+  Note: 'Multiple inspections per withdrawal allow re-inspection after damages are fixed.'
+}
+
+Table clearance_certificates {
+  id bigint [pk, increment]
+  withdrawal_id bigint [not null, note: 'One active certificate per withdrawal via partial unique index clearance_certificates_one_active_uidx; revoked rows are retained as history.']
+  reference_no text [unique, not null, default: `fn_next_clearance_reference()`, note: 'ONDO-CLR-YYYY-NNNNNN, at least six digits.']
+  issued_at timestamptz [not null, default: `now()`]
+  qr_payload text [not null]
+  content_hash text [not null]
+  pdf_path text [not null]
+  signature_path text [note: 'Optional scanned or drawn officer signature image.']
+  approved_by bigint [not null]
+  revoked_at timestamptz
+  revoke_reason text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    approved_by [name: 'clearance_certificates_approved_by_idx']
+    issued_at [name: 'clearance_certificates_issued_at_idx']
+  }
+
+  checks {
+    `reference_no ~ '^ONDO-CLR-[0-9]{4}-[0-9]{6,}$'` [name: 'clearance_certificates_reference_format']
+    `(revoked_at IS NULL) = (revoke_reason IS NULL)` [name: 'clearance_certificates_revoke_consistency']
+    `btrim(qr_payload) <> ''` [name: 'clearance_certificates_qr_payload_not_blank']
+    `btrim(content_hash) <> ''` [name: 'clearance_certificates_content_hash_not_blank']
+    `btrim(pdf_path) <> ''` [name: 'clearance_certificates_pdf_path_not_blank']
+    `signature_path IS NULL OR btrim(signature_path) <> ''` [name: 'clearance_certificates_signature_path_not_blank']
+  }
+
+  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a latest inspection result that is passing or resolved (a newer failure or unresolved issues_found supersedes an older pass); issuance locks the allocation then withdrawal so the certified subject cannot change concurrently. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
+}
+
+// -----------------------------------------------------------------------------
+// Services and governance
+// -----------------------------------------------------------------------------
+
+Table complaints {
+  id bigint [pk, increment]
+  reference_no text [unique, not null, default: `fn_next_complaint_reference()`, note: 'ONDO-CMP-YYYY-NNNNNN, at least six digits.']
+  student_id bigint [note: 'NULL for anonymous complaints.']
+  room_id bigint
+  category complaint_category [not null]
+  description text [not null]
+  is_anonymous boolean [not null, default: false]
+  photo_paths text[] [not null, default: `'{}'`]
+  status complaint_status [not null, default: 'open']
+  escalation_level smallint [not null, default: 1, note: '1 = proctor, 2 = dormitory officer, 3 = office head.']
+  assigned_to bigint
+  escalated_at timestamptz
+  resolved_at timestamptz
+  closed_at timestamptz
+  reopened_at timestamptz
+  rating smallint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, escalation_level) [name: 'complaints_status_escalation_idx']
+    student_id [name: 'complaints_student_idx']
+    room_id [name: 'complaints_room_idx']
+    assigned_to [name: 'complaints_assigned_to_idx']
+    created_at [name: 'complaints_created_at_idx']
+  }
+
+  checks {
+    `reference_no ~ '^ONDO-CMP-[0-9]{4}-[0-9]{6,}$'` [name: 'complaints_reference_format']
+    `btrim(description) <> ''` [name: 'complaints_description_not_blank']
+    `NOT is_anonymous OR student_id IS NULL` [name: 'complaints_anonymous_has_no_identity']
+    `escalation_level BETWEEN 1 AND 3` [name: 'complaints_escalation_range']
+    `rating IS NULL OR rating BETWEEN 1 AND 5` [name: 'complaints_rating_range']
+    `status NOT IN ('resolved', 'closed') OR resolved_at IS NOT NULL` [name: 'complaints_resolved_has_time']
+    `status <> 'closed' OR closed_at IS NOT NULL` [name: 'complaints_closed_has_time']
+  }
+
+  Note: 'Block complaints. Anonymous rows carry no student_id so identity cannot leak. Auto-escalation moves unanswered complaints up one level after 7 days.'
+}
+
+Table complaint_replies {
+  id bigint [pk, increment]
+  complaint_id bigint [not null]
+  author_id bigint [not null]
+  body text [not null]
+  is_internal boolean [not null, default: false, note: 'Hides a staff note from the student.']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (complaint_id, created_at) [name: 'complaint_replies_complaint_created_idx']
+    author_id [name: 'complaint_replies_author_idx']
+  }
+
+  checks {
+    `btrim(body) <> ''` [name: 'complaint_replies_body_not_blank']
+  }
+
+  Note: 'Staff reply thread supporting the proctor complaint workflow.'
+}
+
+Table maintenance_tickets {
+  id bigint [pk, increment]
+  student_id bigint [not null]
+  room_id bigint [not null]
+  category maintenance_category [not null]
+  description text [not null]
+  photo_paths text[] [not null, default: `'{}'`]
+  status maintenance_status [not null, default: 'open']
+  assigned_to bigint
+  resolved_at timestamptz
+  rating smallint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, category) [name: 'maintenance_tickets_status_category_idx']
+    student_id [name: 'maintenance_tickets_student_idx']
+    room_id [name: 'maintenance_tickets_room_idx']
+    assigned_to [name: 'maintenance_tickets_assigned_to_idx']
+  }
+
+  checks {
+    `btrim(description) <> ''` [name: 'maintenance_tickets_description_not_blank']
+    `rating IS NULL OR rating BETWEEN 1 AND 5` [name: 'maintenance_tickets_rating_range']
+    `status NOT IN ('resolved', 'closed') OR resolved_at IS NOT NULL` [name: 'maintenance_tickets_resolved_has_time']
+  }
+
+  Note: 'Maintenance workflow Open -> In progress -> Resolved -> Closed (FR-12).'
+}
+
+Table fee_fines {
+  id bigint [pk, increment]
+  student_id bigint [not null]
+  inspection_id bigint [note: 'Optional source inspection when the fine comes from recorded damage.']
+  type fee_type [not null]
+  description text
+  amount numeric(12,2) [not null, note: 'Amount in NGN.']
+  amount_paid numeric(12,2) [not null, default: 0]
+  status fee_status [not null, default: 'unpaid']
+  academic_year text
+  due_date date
+  paid_at timestamptz [note: 'Settlement timestamp: set when paid or waived, NULL while unpaid or partially paid.']
+  recorded_by bigint
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (student_id, status) [name: 'fee_fines_student_status_idx']
+    inspection_id [name: 'fee_fines_inspection_idx']
+    recorded_by [name: 'fee_fines_recorded_by_idx']
+  }
+
+  checks {
+    `amount > 0` [name: 'fee_fines_amount_positive']
+    `amount_paid >= 0` [name: 'fee_fines_amount_paid_non_negative']
+    `amount_paid <= amount` [name: 'fee_fines_amount_paid_within_amount']
+    `academic_year IS NULL OR academic_year ~ '^[0-9]{4}/[0-9]{4}$'` [name: 'fee_fines_academic_year_format']
+    `(status = 'unpaid' AND amount_paid = 0) OR (status = 'partially_paid' AND amount_paid > 0 AND amount_paid < amount) OR (status = 'paid' AND amount_paid = amount) OR status = 'waived'` [name: 'fee_fines_status_amount_consistency']
+    `(status IN ('unpaid', 'partially_paid') AND paid_at IS NULL) OR (status IN ('paid', 'waived') AND paid_at IS NOT NULL)` [name: 'fee_fines_status_paid_at_consistency']
+  }
+
+  Note: 'Fees and fines. Unpaid or partially paid rows reduce eligibility and block application approval and withdrawal clearance via fn_student_has_outstanding_fees.'
+}
+
+Table notices {
+  id bigint [pk, increment]
+  title text [not null]
+  body text [not null]
+  audience notice_audience [not null, default: 'all']
+  block_id bigint
+  posted_by bigint [not null]
+  published_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz
+  is_pinned boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    published_at [name: 'notices_published_at_idx']
+    (audience, published_at) [name: 'notices_audience_published_idx']
+    (block_id, published_at) [name: 'notices_block_published_idx']
+    posted_by [name: 'notices_posted_by_idx']
+  }
+
+  checks {
+    `btrim(title) <> ''` [name: 'notices_title_not_blank']
+    `btrim(body) <> ''` [name: 'notices_body_not_blank']
+    `(audience = 'block') = (block_id IS NOT NULL)` [name: 'notices_block_audience_consistency']
+    `expires_at IS NULL OR expires_at > published_at` [name: 'notices_expiry_after_publish']
+  }
+
+  Note: 'Dormitory announcements targeted to all, students, staff or a specific block.'
+}
+
+Table notifications {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  channel notification_channel [not null, default: 'in_app']
+  title text [not null]
+  body text [not null]
+  related_entity text
+  related_entity_id bigint
+  status notification_status [not null, default: 'pending']
+  sent_at timestamptz
+  read_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (user_id, created_at) [name: 'notifications_user_created_idx']
+  }
+
+  checks {
+    `btrim(title) <> ''` [name: 'notifications_title_not_blank']
+    `btrim(body) <> ''` [name: 'notifications_body_not_blank']
+    `status NOT IN ('sent', 'read') OR sent_at IS NOT NULL` [name: 'notifications_sent_has_time']
+    `status <> 'read' OR read_at IS NOT NULL` [name: 'notifications_read_has_time']
+  }
+
+  Note: 'FR-13 delivery state for email, SMS and in-app alerts. Partial index notifications_pending_idx (status WHERE status = pending) serves the dispatcher.'
+}
+
+Table audit_logs {
+  id bigint [pk, increment]
+  user_id bigint [note: 'NULL for system actions such as scheduled backup or SIS sync.']
+  action text [not null]
+  entity text [not null]
+  entity_id bigint
+  metadata jsonb [not null, default: `'{}'::jsonb`]
+  ip_address inet
+  user_agent text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (entity, entity_id) [name: 'audit_logs_entity_idx']
+    (user_id, created_at) [name: 'audit_logs_user_created_idx']
+    created_at [name: 'audit_logs_created_idx']
+  }
+
+  checks {
+    `btrim(action) <> ''` [name: 'audit_logs_action_not_blank']
+    `btrim(entity) <> ''` [name: 'audit_logs_entity_not_blank']
+    `jsonb_typeof(metadata) = 'object'` [name: 'audit_logs_metadata_is_object']
+  }
+
+  Note: 'Append-only audit trail; triggers reject UPDATE, DELETE and TRUNCATE. Passwords and session tokens are never logged. JSONB metadata has a GIN index (audit_logs_metadata_gin_idx) for containment queries.'
+}
+
+// -----------------------------------------------------------------------------
+// Administration: settings, SIS sync, backups
+// -----------------------------------------------------------------------------
+
+Table system_settings {
+  id bigint [pk, default: 1, note: 'Singleton row: CHECK (id = 1).']
+  session_timeout_minutes smallint [not null, default: 15]
+  min_password_length smallint [not null, default: 10]
+  max_failed_signins smallint [not null, default: 5]
+  max_upload_mb smallint [not null, default: 2]
+  password_hash_algorithm text [not null, default: 'argon2id']
+  https_enforced boolean [not null, default: true]
+  allowed_upload_mimes text[] [not null, default: `ARRAY['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']`]
+  sis_auto_sync_enabled boolean [not null, default: true]
+  sis_sync_local_time time [not null, default: `'03:00'`]
+  updated_by bigint
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    updated_by [name: 'system_settings_updated_by_idx']
+  }
+
+  checks {
+    `id = 1` [name: 'system_settings_singleton']
+    `session_timeout_minutes BETWEEN 5 AND 120` [name: 'system_settings_session_timeout_range']
+    `min_password_length BETWEEN 8 AND 32` [name: 'system_settings_min_password_length_range']
+    `max_failed_signins BETWEEN 3 AND 10` [name: 'system_settings_max_failed_signins_range']
+    `max_upload_mb BETWEEN 1 AND 10` [name: 'system_settings_max_upload_mb_range']
+    `password_hash_algorithm IN ('argon2id', 'bcrypt')` [name: 'system_settings_password_algorithm_allowed']
+    `cardinality(allowed_upload_mimes) > 0` [name: 'system_settings_allowed_upload_mimes_not_empty']
+  }
+
+  Note: 'Singleton configuration behind the Administrator Console security page and SIS schedule. Ranges mirror the validated console inputs.'
+}
+
+Table sis_sync_runs {
+  id bigint [pk, increment]
+  mode sis_sync_mode [not null, default: 'scheduled']
+  status sis_sync_status [not null, default: 'running']
+  started_at timestamptz [not null, default: `now()`]
+  finished_at timestamptz
+  triggered_by bigint [note: 'NULL for scheduled/system runs.']
+  records_updated integer [not null, default: 0]
+  students_created integer [not null, default: 0]
+  errors_count integer [not null, default: 0]
+  error_message text
+
+  indexes {
+    started_at [name: 'sis_sync_runs_started_at_idx']
+    triggered_by [name: 'sis_sync_runs_triggered_by_idx']
+  }
+
+  checks {
+    `records_updated >= 0 AND students_created >= 0 AND errors_count >= 0` [name: 'sis_sync_runs_counts_non_negative']
+    `(status = 'running' AND finished_at IS NULL) OR (status <> 'running' AND finished_at IS NOT NULL)` [name: 'sis_sync_runs_finish_consistency']
+    `finished_at IS NULL OR finished_at >= started_at` [name: 'sis_sync_runs_finish_after_start']
+    `status <> 'succeeded' OR errors_count = 0` [name: 'sis_sync_runs_succeeded_has_no_errors']
+    `status <> 'completed_with_errors' OR errors_count > 0` [name: 'sis_sync_runs_completed_with_errors_consistent']
+    `status <> 'failed' OR (error_message IS NOT NULL AND btrim(error_message) <> '')` [name: 'sis_sync_runs_failed_has_message']
+  }
+
+  Note: 'SIS sync run history. The last sync card reads the newest started_at row; mode mirrors manual vs scheduled (daily at system_settings.sis_sync_local_time).'
+}
+
+Table sis_sync_errors {
+  id bigint [pk, increment]
+  run_id bigint [not null]
+  university_id text
+  error_code text
+  message text [not null]
+  resolved boolean [not null, default: false]
+  resolved_at timestamptz
+  resolved_by bigint
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (run_id, created_at) [name: 'sis_sync_errors_run_created_idx']
+    resolved_by [name: 'sis_sync_errors_resolved_by_idx']
+  }
+
+  checks {
+    `btrim(message) <> ''` [name: 'sis_sync_errors_message_not_blank']
+    `resolved = (resolved_at IS NOT NULL)` [name: 'sis_sync_errors_resolution_consistency']
+  }
+
+  Note: 'Per-record SIS sync failures needing review on the Administrator SIS Sync page.'
+}
+
+Table backup_runs {
+  id bigint [pk, increment]
+  backup_type backup_type [not null, default: 'automatic']
+  status backup_status [not null, default: 'running']
+  started_at timestamptz [not null, default: `now()`]
+  finished_at timestamptz
+  file_path text
+  size_bytes bigint
+  checksum text
+  triggered_by bigint [note: 'NULL for scheduled/system backups.']
+  error_message text
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    started_at [name: 'backup_runs_started_at_idx']
+    triggered_by [name: 'backup_runs_triggered_by_idx']
+  }
+
+  checks {
+    `size_bytes IS NULL OR size_bytes >= 0` [name: 'backup_runs_size_non_negative']
+    `(status = 'running' AND finished_at IS NULL) OR (status <> 'running' AND finished_at IS NOT NULL)` [name: 'backup_runs_finish_consistency']
+    `finished_at IS NULL OR finished_at >= started_at` [name: 'backup_runs_finish_after_start']
+    `status <> 'succeeded' OR (file_path IS NOT NULL AND btrim(file_path) <> '' AND size_bytes IS NOT NULL)` [name: 'backup_runs_succeeded_has_file']
+    `status <> 'failed' OR (error_message IS NOT NULL AND btrim(error_message) <> '')` [name: 'backup_runs_failed_has_message']
+    `file_path IS NULL OR btrim(file_path) <> ''` [name: 'backup_runs_file_path_not_blank']
+  }
+
+  Note: 'Daily automatic and manual backup metadata shown on the Administrator Database page. Restores are recorded in audit_logs.'
+}
+
+// -----------------------------------------------------------------------------
+// Relationships (foreign keys). Actions mirror ondo_dormitory_postgres.sql.
+// -----------------------------------------------------------------------------
+
+Ref fk_students_user_id: students.user_id - users.id [delete: restrict]
+Ref fk_rooms_block_id: rooms.block_id > blocks.id [delete: restrict]
+Ref fk_block_assignments_user_id: block_assignments.user_id > users.id [delete: restrict]
+Ref fk_block_assignments_block_id: block_assignments.block_id > blocks.id [delete: cascade]
+Ref fk_beds_room_id: beds.room_id > rooms.id [delete: cascade]
+Ref fk_applications_student_id: applications.student_id > students.user_id [delete: restrict]
+Ref fk_applications_preferred_roommate_id: applications.preferred_roommate_id > students.user_id [delete: set null]
+Ref fk_applications_requested_room_id: applications.requested_room_id > rooms.id [delete: set null]
+Ref fk_applications_decision_by: applications.decision_by > users.id [delete: set null]
+Ref fk_allocations_student_id: allocations.student_id > students.user_id [delete: restrict]
+Ref fk_allocations_bed_id: allocations.bed_id > beds.id [delete: restrict]
+Ref fk_allocations_application_id: allocations.application_id > applications.id [delete: set null]
+Ref fk_allocations_allocated_by: allocations.allocated_by > users.id [delete: set null]
+Ref fk_issued_items_allocation_id: issued_items.allocation_id > allocations.id [delete: cascade]
+Ref fk_withdrawal_requests_allocation_id: withdrawal_requests.allocation_id - allocations.id [delete: restrict]
+Ref fk_withdrawal_requests_approved_by: withdrawal_requests.approved_by > users.id [delete: set null]
+Ref fk_inspections_withdrawal_id: inspections.withdrawal_id > withdrawal_requests.id [delete: cascade]
+Ref fk_inspections_inspector_id: inspections.inspector_id > users.id [delete: restrict]
+Ref fk_clearance_certificates_withdrawal_id: clearance_certificates.withdrawal_id - withdrawal_requests.id [delete: restrict]
+Ref fk_clearance_certificates_approved_by: clearance_certificates.approved_by > users.id [delete: restrict]
+Ref fk_complaints_student_id: complaints.student_id > students.user_id [delete: set null]
+Ref fk_complaints_room_id: complaints.room_id > rooms.id [delete: set null]
+Ref fk_complaints_assigned_to: complaints.assigned_to > users.id [delete: set null]
+Ref fk_complaint_replies_complaint_id: complaint_replies.complaint_id > complaints.id [delete: cascade]
+Ref fk_complaint_replies_author_id: complaint_replies.author_id > users.id [delete: restrict]
+Ref fk_maintenance_tickets_student_id: maintenance_tickets.student_id > students.user_id [delete: restrict]
+Ref fk_maintenance_tickets_room_id: maintenance_tickets.room_id > rooms.id [delete: restrict]
+Ref fk_maintenance_tickets_assigned_to: maintenance_tickets.assigned_to > users.id [delete: set null]
+Ref fk_fee_fines_student_id: fee_fines.student_id > students.user_id [delete: restrict]
+Ref fk_fee_fines_inspection_id: fee_fines.inspection_id > inspections.id [delete: set null]
+Ref fk_fee_fines_recorded_by: fee_fines.recorded_by > users.id [delete: set null]
+Ref fk_notices_block_id: notices.block_id > blocks.id [delete: set null]
+Ref fk_notices_posted_by: notices.posted_by > users.id [delete: restrict]
+Ref fk_notifications_user_id: notifications.user_id > users.id [delete: cascade]
+Ref fk_audit_logs_user_id: audit_logs.user_id > users.id [delete: restrict]
+Ref fk_system_settings_updated_by: system_settings.updated_by > users.id [delete: set null]
+Ref fk_sis_sync_runs_triggered_by: sis_sync_runs.triggered_by > users.id [delete: set null]
+Ref fk_sis_sync_errors_run_id: sis_sync_errors.run_id > sis_sync_runs.id [delete: cascade]
+Ref fk_sis_sync_errors_resolved_by: sis_sync_errors.resolved_by > users.id [delete: set null]
+Ref fk_backup_runs_triggered_by: backup_runs.triggered_by > users.id [delete: set null]
+
+// -----------------------------------------------------------------------------
+// Diagram areas
+// -----------------------------------------------------------------------------
+
+TableGroup core_identity {
+  users
+  students
+  block_assignments
+}
+
+TableGroup physical_hierarchy {
+  blocks
+  rooms
+  beds
+}
+
+TableGroup application_and_occupancy {
+  applications
+  allocations
+  issued_items
+  withdrawal_requests
+  inspections
+  clearance_certificates
+}
+
+TableGroup services_and_governance {
+  complaints
+  complaint_replies
+  maintenance_tickets
+  fee_fines
+  notices
+  notifications
+}
+
+TableGroup system_administration {
+  system_settings
+  sis_sync_runs
+  sis_sync_errors
+  backup_runs
+  audit_logs
+}

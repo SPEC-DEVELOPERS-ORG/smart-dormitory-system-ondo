@@ -1,0 +1,825 @@
+{
+  "generatedAt": "2026-12-25T22:34:10.646Z",
+  "database": "PostgreSQL (PGlite)",
+  "summary": {
+    "tests": 126,
+    "passed": 126,
+    "failed": 0
+  },
+  "tests": [
+    {
+      "name": "duplicate email differing by case rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"users_email_lower_uidx\""
+    },
+    {
+      "name": "duplicate university_id rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"users_university_id_key\""
+    },
+    {
+      "name": "duplicate block name rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"blocks_name_key\""
+    },
+    {
+      "name": "duplicate room number in block rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"rooms_block_number_unique\""
+    },
+    {
+      "name": "proctor assigned to male block",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "duplicate active proctor assignment rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"block_assignments_one_active_uidx\""
+    },
+    {
+      "name": "ended assignment closed",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "new active assignment allowed after prior ended",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "female student cannot be allocated a male-block bed",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 1 belongs to a male block but student 4 is female"
+    },
+    {
+      "name": "bed cannot be double-booked",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"allocations_one_active_per_bed_uidx\""
+    },
+    {
+      "name": "student cannot hold two active allocations",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"allocations_one_active_per_student_uidx\""
+    },
+    {
+      "name": "bed placed in maintenance",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "maintenance bed not allocatable",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 2 is not allocatable (status maintenance)"
+    },
+    {
+      "name": "maintenance bed returned to available",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "room capacity cannot be exceeded",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 is already at capacity (2 beds)"
+    },
+    {
+      "name": "block gender cannot change while active allocations conflict",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Block 1 has active allocations incompatible with gender female"
+    },
+    {
+      "name": "student gender cannot change while an active allocation conflicts",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 3 has an active allocation in a block of gender female"
+    },
+    {
+      "name": "room capacity cannot drop below active allocations",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 has 2 active allocations; capacity cannot be 1"
+    },
+    {
+      "name": "one open new application per student/year",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"applications_one_open_new_uidx\""
+    },
+    {
+      "name": "decided status requires decision time",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"applications\" violates check constraint \"applications_decided_status_has_decision\""
+    },
+    {
+      "name": "unpaid fee cannot carry paid_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"fee_fines\" violates check constraint \"fee_fines_status_paid_at_consistency\""
+    },
+    {
+      "name": "partially paid with full amount rejected",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"fee_fines\" violates check constraint \"fee_fines_status_amount_consistency\""
+    },
+    {
+      "name": "partial payment recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approval blocked when outstanding fees exist",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 3 is not eligible for approval (inactive, blacklisted, or outstanding fees)"
+    },
+    {
+      "name": "eligible student application approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "fee marked paid with paid_at",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approval succeeds after fees settled",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "decided application cannot move student without a fresh decision",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Application 1 cannot move to student 5 without a fresh decision"
+    },
+    {
+      "name": "decision notes recorded on approved application",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved application moved to another student as submitted clears stale decision",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "student change without fresh decision clears decision metadata",
+      "ok": true,
+      "got": {
+        "student_id": 5,
+        "status": "submitted",
+        "decision_by": null,
+        "decision_at": null,
+        "decision_notes": null
+      }
+    },
+    {
+      "name": "cleared decision metadata cannot be reused for approval",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"applications\" violates check constraint \"applications_decided_status_has_decision\""
+    },
+    {
+      "name": "fresh decision supplies new metadata and approves replacement student",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "fresh decision metadata retained on new student",
+      "ok": true,
+      "got": {
+        "student_id": 5,
+        "status": "approved",
+        "decision_by": 1,
+        "decision_notes": "Approved for Tunde"
+      }
+    },
+    {
+      "name": "issued item cannot be returned without return timestamp",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"issued_items\" violates check constraint \"issued_items_return_consistency\""
+    },
+    {
+      "name": "returned item requires non-null condition_in",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"issued_items\" violates check constraint \"issued_items_return_consistency\""
+    },
+    {
+      "name": "duplicate active application ID semantics: unique issued item",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"issued_items_allocation_item_unique\""
+    },
+    {
+      "name": "issued item returned in fair condition",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "resolved damages require issues_found result",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"inspections\" violates check constraint \"inspections_resolved_needs_result\""
+    },
+    {
+      "name": "withdrawal without inspection cannot be certificate_issued (needs approval)",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"withdrawal_requests\" violates check constraint \"withdrawal_requests_approved_status_has_approval\""
+    },
+    {
+      "name": "withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate subject: withdrawal allocation cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 1 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "certificate subject: allocation student cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 2 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "certificate subject: allocation bed cannot change",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 2 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "certificate id cannot be changed",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 fields are immutable; only revocation is allowed"
+    },
+    {
+      "name": "certificate core fields immutable",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 fields are immutable; only revocation is allowed"
+    },
+    {
+      "name": "certificate revoked once",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "second revocation/update blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 is already revoked and immutable"
+    },
+    {
+      "name": "certificate delete blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Certificate ONDO-CLR-2026-000001 cannot be deleted; revoke it instead"
+    },
+    {
+      "name": "certificate truncate blocked",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "clearance_certificates cannot be truncated; revoke instead"
+    },
+    {
+      "name": "replacement certificate issued after revocation",
+      "ok": true,
+      "got": {
+        "id": 3,
+        "reference_no": "ONDO-CLR-2026-000002"
+      }
+    },
+    {
+      "name": "second active certificate rejected",
+      "ok": true,
+      "code": "23505",
+      "expectedCode": "23505",
+      "message": "duplicate key value violates unique constraint \"clearance_certificates_one_active_uidx\""
+    },
+    {
+      "name": "certificate rejected for draft withdrawal",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Certificate requires an approved withdrawal (status draft)"
+    },
+    {
+      "name": "second withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected without qualifying inspection",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 2 latest inspection is not passing or resolved"
+    },
+    {
+      "name": "second inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected with damaged item outstanding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Allocation 6 has unresolved damaged or lost items"
+    },
+    {
+      "name": "damaged locker regularised before testing outstanding fees",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected while fees outstanding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Student 4 has outstanding fees; clearance cannot be certified"
+    },
+    {
+      "name": "withdrawal closed",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "closing withdrawal completes allocation and sets end_date",
+      "ok": true,
+      "got": {
+        "status": "completed",
+        "end_date": "2027-01-08T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "draft withdrawal allocation can be reassigned",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft withdrawal allocation reassigned back",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "third withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved withdrawal without certificate cannot change allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 3 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "approved withdrawal can return to draft retaining its approval metadata",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft transition preserves approval metadata and approved allocation",
+      "ok": true,
+      "got": {
+        "status": "draft",
+        "allocation_id": 9,
+        "approved_by": 1,
+        "approved_at": "2026-12-25T22:34:10.545Z"
+      }
+    },
+    {
+      "name": "approved withdrawal returned to draft cannot change allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 3 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "approval metadata cannot be cleared to evade allocation binding",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 3 has approval metadata that cannot be cleared"
+    },
+    {
+      "name": "occupied bed cannot move to an incompatible block",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Bed 2 has an active allocation incompatible with destination block gender female"
+    },
+    {
+      "name": "occupied bed can move to a compatible block room",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "compatible bed move reverted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "occupied bed cannot move into a full same-gender room",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 6 would hold 2 active allocations after move; capacity is 1"
+    },
+    {
+      "name": "vacant bed can move to another block while vacant",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "vacant bed moved back",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "room with incompatible active residents cannot move blocks",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Room 1 has active allocations incompatible with block gender female"
+    },
+    {
+      "name": "room with compatible active residents can move blocks",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "compatible room move reverted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "inserting a closed withdrawal completes allocation and sets end_date",
+      "ok": true,
+      "got": {
+        "status": "completed",
+        "end_date": "2026-12-25T00:00:00.000Z"
+      }
+    },
+    {
+      "name": "completed allocation cannot be reactivated",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Allocation 11 is completed and cannot be reactivated"
+    },
+    {
+      "name": "anonymous complaint cannot reference a student",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"complaints\" violates check constraint \"complaints_anonymous_has_no_identity\""
+    },
+    {
+      "name": "anonymous complaint without identity accepted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "staff reply logged",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "complaint resolved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "resolved complaint requires resolved_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"complaints\" violates check constraint \"complaints_resolved_has_time\""
+    },
+    {
+      "name": "maintenance resolved requires resolved_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"maintenance_tickets\" violates check constraint \"maintenance_tickets_resolved_has_time\""
+    },
+    {
+      "name": "maintenance ticket opened",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "block-audience notice needs block_id",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"notices\" violates check constraint \"notices_block_audience_consistency\""
+    },
+    {
+      "name": "block notice posted",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sent notification needs sent_at",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"notifications\" violates check constraint \"notifications_sent_has_time\""
+    },
+    {
+      "name": "in-app notification queued",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "audit logs cannot be updated",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "audit_logs is append-only: UPDATE is not permitted"
+    },
+    {
+      "name": "audit logs cannot be deleted",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "audit_logs is append-only: DELETE is not permitted"
+    },
+    {
+      "name": "audit metadata GIN containment query works",
+      "ok": true,
+      "got": [
+        {
+          "id": 1
+        }
+      ]
+    },
+    {
+      "name": "system_settings is singleton",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_singleton\""
+    },
+    {
+      "name": "system_settings timeout range enforced",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_session_timeout_range\""
+    },
+    {
+      "name": "system_settings max_upload range enforced",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"system_settings\" violates check constraint \"system_settings_max_upload_mb_range\""
+    },
+    {
+      "name": "system_settings valid update + updated_at trigger",
+      "ok": true,
+      "got": [
+        {
+          "session_timeout_minutes": 30,
+          "updated_by": 1,
+          "updated_at": "2026-12-25T22:34:10.595Z"
+        }
+      ]
+    },
+    {
+      "name": "updated_at trigger replaces stale supplied timestamp",
+      "ok": true,
+      "got": "2026-12-25T22:34:10.595Z",
+      "supplied": "2026-12-24T22:34:10.595Z"
+    },
+    {
+      "name": "failed sync run requires message",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_runs\" violates check constraint \"sis_sync_runs_failed_has_message\""
+    },
+    {
+      "name": "completed_with_errors requires errors_count > 0",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_runs\" violates check constraint \"sis_sync_runs_completed_with_errors_consistent\""
+    },
+    {
+      "name": "manual sync finished with errors",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sync error logged",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "sync error resolved flag needs timestamp",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"sis_sync_errors\" violates check constraint \"sis_sync_errors_resolution_consistency\""
+    },
+    {
+      "name": "succeeded backup requires file + size",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "new row for relation \"backup_runs\" violates check constraint \"backup_runs_succeeded_has_file\""
+    },
+    {
+      "name": "backup succeeded with file metadata",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "fourth withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved withdrawal allocation cannot switch resident",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 12 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "approved withdrawal allocation cannot switch bed",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 12 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "older inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "newer failed inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected when latest inspection failed",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 5 latest inspection is not passing or resolved"
+    },
+    {
+      "name": "newer unresolved issues_found inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected when latest inspection has unresolved issues",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 5 latest inspection is not passing or resolved"
+    },
+    {
+      "name": "newest resolved issues_found inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate issued when latest inspection is resolved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft with partial approval metadata can update approved_by to itself",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft with partial approval metadata can reassign approver",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft partial approval metadata cannot be cleared",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 6 has approval metadata that cannot be cleared"
+    },
+    {
+      "name": "draft partial approval metadata still binds withdrawal allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 6 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "draft partial approval metadata still binds allocation resident",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 13 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "room availability counts only usable vacant physical beds within capacity",
+      "ok": true,
+      "got": [
+        {
+          "room_id": 7,
+          "occupied_beds": 1,
+          "available_beds": 1
+        },
+        {
+          "room_id": 8,
+          "occupied_beds": 0,
+          "available_beds": 0
+        },
+        {
+          "room_id": 9,
+          "occupied_beds": 0,
+          "available_beds": 0
+        }
+      ]
+    },
+    {
+      "name": "clearance reference does not truncate a seven-digit suffix",
+      "ok": true,
+      "got": "ONDO-CLR-2026-1000000"
+    },
+    {
+      "name": "complaint reference does not truncate a seven-digit suffix",
+      "ok": true,
+      "got": "ONDO-CMP-2026-1000000"
+    },
+    {
+      "name": "seven-digit complaint reference accepted by format check",
+      "ok": true,
+      "got": []
+    }
+  ]
+}
