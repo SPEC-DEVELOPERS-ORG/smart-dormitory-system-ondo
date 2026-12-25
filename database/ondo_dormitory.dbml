@@ -459,7 +459,7 @@ Table withdrawal_requests {
     `status <> 'closed' OR closed_at IS NOT NULL` [name: 'withdrawal_requests_closed_has_time']
   }
 
-  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved (even if the status later changes) or certified, the allocation_id is fixed and approval metadata cannot be cleared; closing (update or direct closed insert) completes the active allocation.'
+  Note: '9-step close-out request. clearance_blocked and blocked_reason record unpaid fees or unresolved damage blocking verification. Once approved (even if the status later changes) or certified, the allocation_id is fixed, approval metadata cannot be cleared, and the allocation cannot switch to another resident or bed; closing (update or direct closed insert) completes the active allocation.'
 }
 
 Table inspections {
@@ -516,7 +516,7 @@ Table clearance_certificates {
     `signature_path IS NULL OR btrim(signature_path) <> ''` [name: 'clearance_certificates_signature_path_not_blank']
   }
 
-  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a passing or resolved inspection; issuance locks the withdrawal and allocation so the certified subject cannot change concurrently. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
+  Note: 'Append-only certificate. Insert requires an approved, unblocked withdrawal with settled fees, no damaged/lost items, and a latest inspection result that is passing or resolved (a newer failure or unresolved issues_found supersedes an older pass); issuance locks the allocation then withdrawal so the certified subject cannot change concurrently. Trigger allows only one revocation update and rejects deletes and truncates. reference_no default comes from sequence clearance_reference_seq.'
 }
 
 // -----------------------------------------------------------------------------

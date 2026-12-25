@@ -432,6 +432,97 @@ await expectFail('succeeded backup requires file + size',
 await expectOk('backup succeeded with file metadata',
   `UPDATE backup_runs SET status='succeeded', finished_at=now(), file_path='/var/backups/ondo/2026-12-20.dump', size_bytes=524288, checksum='sha256:1234' WHERE id=$1`, [bk]);
 
+// Regression: latest inspection supersedes older pass, approved allocation
+// subject binding, partial approval metadata updates, and availability views.
+const s7 = await mkUser('CSC/2023/007', 'Bello Male', 'student', 'bello@student.ondo.edu.ng');
+await q(`INSERT INTO students (user_id, department, year, gender)
+         VALUES ($1,'Computer Science',2,'male')`, [s7]);
+const rAvail = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity) VALUES ($1,3,'V301',3) RETURNING id`,
+  [maleBlock2])).rows[0].id;
+const rNoBed = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity) VALUES ($1,3,'V302',2) RETURNING id`,
+  [maleBlock2])).rows[0].id;
+const rMaint = (await q(
+  `INSERT INTO rooms (block_id, floor, number, capacity, status) VALUES ($1,3,'V303',1,'maintenance') RETURNING id`,
+  [maleBlock2])).rows[0].id;
+const bedA1 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed A1') RETURNING id`, [rAvail])).rows[0].id;
+const bedA2 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed A2') RETURNING id`, [rAvail])).rows[0].id;
+const bedA3 = (await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed A3') RETURNING id`, [rAvail])).rows[0].id;
+await q(`UPDATE beds SET status='maintenance' WHERE id=$1`, [bedA3]);
+await q(`INSERT INTO beds (room_id, label) VALUES ($1,'Bed M1')`, [rMaint]);
+const allocA = (await q(
+  `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`,
+  [s7, bedA1, admin])).rows[0].id;
+const wrA = (await q(
+  `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date)
+   VALUES ($1,'Graduating', CURRENT_DATE + 6) RETURNING id`, [allocA])).rows[0].id;
+await expectOk('fourth withdrawal approved',
+  `UPDATE withdrawal_requests SET status='approved', approved_by=$2, approved_at=now() WHERE id=$1`, [wrA, admin]);
+await expectFail('approved withdrawal allocation cannot switch resident',
+  `UPDATE allocations SET student_id=$2 WHERE id=$1`, [allocA, s1], '42501');
+await expectFail('approved withdrawal allocation cannot switch bed',
+  `UPDATE allocations SET bed_id=$2 WHERE id=$1`, [allocA, bedA2], '42501');
+await expectOk('older inspection pass recorded',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, inspected_at, result)
+   VALUES ($1,$2, now() - interval '4 hours', 'pass')`, [wrA, proctor]);
+await expectOk('newer failed inspection recorded',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, inspected_at, result)
+   VALUES ($1,$2, now() - interval '3 hours', 'failed')`, [wrA, proctor]);
+await expectFail('certificate rejected when latest inspection failed',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-STALE-PASS','sha256:stalepass','/files/clearance/stale-pass.pdf',$2)`, [wrA, admin], '23514');
+await expectOk('newer unresolved issues_found inspection recorded',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, inspected_at, result)
+   VALUES ($1,$2, now() - interval '2 hours', 'issues_found')`, [wrA, proctor]);
+await expectFail('certificate rejected when latest inspection has unresolved issues',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-UNRESOLVED','sha256:unresolved','/files/clearance/unresolved.pdf',$2)`, [wrA, admin], '23514');
+await expectOk('newest resolved issues_found inspection recorded',
+  `INSERT INTO inspections (withdrawal_id, inspector_id, inspected_at, result, damages_resolved)
+   VALUES ($1,$2, now() - interval '1 hour', 'issues_found', true)`, [wrA, proctor]);
+await expectOk('certificate issued when latest inspection is resolved',
+  `INSERT INTO clearance_certificates (withdrawal_id, qr_payload, content_hash, pdf_path, approved_by)
+   VALUES ($1,'ONDO-CLR-LATEST-OK','sha256:latestok','/files/clearance/latest-ok.pdf',$2)`, [wrA, admin]);
+
+const bedPartial = (await q(
+  `INSERT INTO beds (room_id, label) VALUES ($1,'Bed Partial') RETURNING id`, [rMove])).rows[0].id;
+const allocPartial = (await q(
+  `INSERT INTO allocations (student_id, bed_id, allocated_by) VALUES ($1,$2,$3) RETURNING id`,
+  [s1, bedPartial, admin])).rows[0].id;
+const wrPartial = (await q(
+  `INSERT INTO withdrawal_requests (allocation_id, reason, leave_date, approved_by)
+   VALUES ($1,'Partial approval metadata', CURRENT_DATE + 3, $2) RETURNING id`,
+  [allocPartial, admin])).rows[0].id;
+await expectOk('draft with partial approval metadata can update approved_by to itself',
+  `UPDATE withdrawal_requests SET approved_by=approved_by WHERE id=$1`, [wrPartial]);
+await expectOk('draft with partial approval metadata can reassign approver',
+  `UPDATE withdrawal_requests SET approved_by=$2 WHERE id=$1`, [wrPartial, proctor]);
+await expectFail('draft partial approval metadata cannot be cleared',
+  `UPDATE withdrawal_requests SET approved_by=NULL WHERE id=$1`, [wrPartial], '23514');
+await expectFail('draft partial approval metadata still binds withdrawal allocation',
+  `UPDATE withdrawal_requests SET allocation_id=$2 WHERE id=$1`, [wrPartial, alloc3], '42501');
+await expectFail('draft partial approval metadata still binds allocation resident',
+  `UPDATE allocations SET student_id=$2 WHERE id=$1`, [allocPartial, s2], '42501');
+
+const availRows = (await q(
+  `SELECT room_id, occupied_beds, available_beds
+     FROM v_room_occupancy
+    WHERE room_id IN ($1,$2,$3)`, [rAvail, rNoBed, rMaint])).rows;
+const availByRoom = Object.fromEntries(availRows.map(r => [Number(r.room_id), r]));
+const availableOk = Number(availByRoom[rAvail]?.occupied_beds) === 1
+  && Number(availByRoom[rAvail]?.available_beds) === 1
+  && Number(availByRoom[rNoBed]?.occupied_beds) === 0
+  && Number(availByRoom[rNoBed]?.available_beds) === 0
+  && Number(availByRoom[rMaint]?.occupied_beds) === 0
+  && Number(availByRoom[rMaint]?.available_beds) === 0
+  && availRows.length === 3;
+results.push({
+  name: 'room availability counts only usable vacant physical beds within capacity',
+  ok: availableOk,
+  got: availRows
+});
+
 // Views
 const views = {};
 for (const v of ['v_bed_occupancy', 'v_room_occupancy', 'v_withdrawal_overview', 'v_student_outstanding_fees']) {

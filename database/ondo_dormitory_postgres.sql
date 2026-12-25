@@ -1157,9 +1157,9 @@ CREATE TRIGGER trg_applications_validate_approval
     FOR EACH ROW EXECUTE FUNCTION fn_validate_application_approval();
 
 -- Issuance is the clearance decision: the withdrawal must be approved and
--- unblocked, fees settled, no damaged/lost items outstanding, and a passing or
--- resolved inspection on record. Revoked rows stay as history; the partial
--- unique index allows a replacement certificate for the same withdrawal.
+-- unblocked, fees settled, no damaged/lost items outstanding, and the latest
+-- recorded inspection must be passing or resolved. Revoked rows stay as
+-- history; the partial unique index allows a replacement certificate.
 CREATE FUNCTION fn_validate_certificate_issuance() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -1229,14 +1229,22 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
 
+    -- Only the latest recorded inspection counts: a later failure or unresolved
+    -- issues_found supersedes an older pass.
     IF NOT EXISTS (
         SELECT 1
-          FROM inspections i
-         WHERE i.withdrawal_id = NEW.withdrawal_id
-           AND (i.result = 'pass'
-                OR (i.result = 'issues_found' AND i.damages_resolved))
+          FROM (
+                SELECT i.result, i.damages_resolved
+                  FROM inspections i
+                 WHERE i.withdrawal_id = NEW.withdrawal_id
+                   AND i.result IS NOT NULL
+                 ORDER BY i.inspected_at DESC, i.id DESC
+                 LIMIT 1
+               ) latest
+         WHERE latest.result = 'pass'
+            OR (latest.result = 'issues_found' AND latest.damages_resolved)
     ) THEN
-        RAISE EXCEPTION 'Withdrawal % has no passing or resolved inspection', NEW.withdrawal_id
+        RAISE EXCEPTION 'Withdrawal % latest inspection is not passing or resolved', NEW.withdrawal_id
             USING ERRCODE = 'check_violation';
     END IF;
 
@@ -1311,10 +1319,12 @@ CREATE TRIGGER trg_clearance_certificates_no_truncate
 CREATE FUNCTION fn_guard_withdrawal_subject() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    -- Approval metadata is preserved once recorded; clearing it would erase the
-    -- approved-allocation binding before the closure check below runs.
-    IF (OLD.approved_by IS NOT NULL OR OLD.approved_at IS NOT NULL)
-       AND (NEW.approved_by IS NULL OR NEW.approved_at IS NULL) THEN
+    -- Approval metadata is preserved once recorded; clearing a recorded field
+    -- would erase the approved-allocation binding before the closure check
+    -- below runs. Check each field independently so a draft with only one
+    -- approval field populated can still update the non-null field.
+    IF (OLD.approved_by IS NOT NULL AND NEW.approved_by IS NULL)
+       OR (OLD.approved_at IS NOT NULL AND NEW.approved_at IS NULL) THEN
         RAISE EXCEPTION 'Withdrawal % has approval metadata that cannot be cleared',
             OLD.id USING ERRCODE = 'check_violation';
     END IF;
@@ -1338,31 +1348,41 @@ CREATE TRIGGER trg_withdrawal_requests_guard_subject
     BEFORE UPDATE OF allocation_id, approved_by, approved_at ON withdrawal_requests
     FOR EACH ROW EXECUTE FUNCTION fn_guard_withdrawal_subject();
 
+-- An approved or certified withdrawal binds both its allocation and that
+-- allocation's resident/bed: the withdrawal cannot be repointed, and the
+-- allocation cannot be switched to another resident or bed.
 CREATE FUNCTION fn_guard_allocation_subject() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-    v_withdrawal_id bigint;
+    v_withdrawal_id     bigint;
+    v_withdrawal_status withdrawal_status;
+    v_approved_by       bigint;
+    v_approved_at       timestamptz;
 BEGIN
     IF NEW.student_id IS DISTINCT FROM OLD.student_id
        OR NEW.bed_id IS DISTINCT FROM OLD.bed_id THEN
-        -- Serialise with certificate issuance using the same lock order as
-        -- fn_validate_certificate_issuance: allocation first, withdrawal
-        -- second. The withdrawal lock makes the certificate check below run
-        -- after any in-flight issuance commits or rolls back.
+        -- Serialise with certificate issuance, withdrawal closure and the
+        -- withdrawal subject guard using one lock order: allocation first,
+        -- withdrawal second. The withdrawal lock makes the checks below run
+        -- after any in-flight approval, issuance or closure commits/rolls back.
         PERFORM 1 FROM allocations a WHERE a.id = OLD.id FOR UPDATE;
 
-        SELECT w.id INTO v_withdrawal_id
+        SELECT w.id, w.status, w.approved_by, w.approved_at
+          INTO v_withdrawal_id, v_withdrawal_status, v_approved_by, v_approved_at
           FROM withdrawal_requests w
          WHERE w.allocation_id = OLD.id
            FOR UPDATE;
 
         IF v_withdrawal_id IS NOT NULL
-           AND EXISTS (
-                SELECT 1
-                  FROM clearance_certificates c
-                 WHERE c.withdrawal_id = v_withdrawal_id
-           ) THEN
-            RAISE EXCEPTION 'Allocation % has an issued certificate; its student or bed cannot change',
+           AND (v_withdrawal_status IN ('approved', 'certificate_issued', 'closed')
+                OR v_approved_by IS NOT NULL
+                OR v_approved_at IS NOT NULL
+                OR EXISTS (
+                    SELECT 1
+                      FROM clearance_certificates c
+                     WHERE c.withdrawal_id = v_withdrawal_id
+                )) THEN
+            RAISE EXCEPTION 'Allocation % has an approved or certified withdrawal; its student or bed cannot change',
                 OLD.id USING ERRCODE = 'insufficient_privilege';
         END IF;
     END IF;
@@ -1415,6 +1435,29 @@ $$;
 CREATE TRIGGER trg_withdrawal_requests_derive_clearance
     BEFORE INSERT OR UPDATE OF status ON withdrawal_requests
     FOR EACH ROW EXECUTE FUNCTION fn_derive_withdrawal_clearance();
+
+-- Acquire the allocation lock before the withdrawal row is updated so closure
+-- follows the allocation-first order used by certificate issuance and the
+-- subject guards. Locking inside the AFTER release trigger would hold the
+-- withdrawal row while waiting for the allocation and could deadlock with a
+-- concurrent certificate insert.
+CREATE FUNCTION fn_lock_withdrawal_allocation() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.status <> 'closed' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.status = 'closed' THEN
+        RETURN NEW;
+    END IF;
+    PERFORM 1 FROM allocations a WHERE a.id = NEW.allocation_id FOR UPDATE;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER trg_withdrawal_requests_lock_allocation
+    BEFORE INSERT OR UPDATE OF status ON withdrawal_requests
+    FOR EACH ROW EXECUTE FUNCTION fn_lock_withdrawal_allocation();
 
 -- Closing a withdrawal completes the same allocation, releasing the bed so
 -- occupancy views and the next resident's booking are correct. A withdrawal
@@ -1515,12 +1558,22 @@ SELECT r.id                              AS room_id,
        r.floor,
        r.capacity,
        count(a.id)                       AS occupied_beds,
-       r.capacity - count(a.id)          AS available_beds
+       -- Available beds are actual vacant, usable physical beds within the
+       -- room's capacity; capacity alone is not supply, and beds in
+       -- maintenance/retired or rooms under maintenance/out of service do not count.
+       LEAST(
+           count(bd.id) FILTER (
+               WHERE a.id IS NULL
+                 AND bd.status IN ('available', 'occupied')
+                 AND r.status IN ('available', 'occupied')
+           ),
+           GREATEST(r.capacity - count(a.id), 0)
+       )                                 AS available_beds
   FROM rooms r
   JOIN blocks bl ON bl.id = r.block_id
-  LEFT JOIN beds bd ON bd.room_id = r.id AND bd.status <> 'retired'
+  LEFT JOIN beds bd ON bd.room_id = r.id
   LEFT JOIN allocations a ON a.bed_id = bd.id AND a.status = 'active'
- GROUP BY r.id, bl.name, r.number, r.floor, r.capacity;
+ GROUP BY r.id, bl.name, r.number, r.floor, r.capacity, r.status;
 
 CREATE VIEW v_withdrawal_overview AS
 SELECT w.id,

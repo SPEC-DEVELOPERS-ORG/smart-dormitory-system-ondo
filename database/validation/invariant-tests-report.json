@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-24T20:50:45.791Z",
+  "generatedAt": "2026-12-25T22:34:10.646Z",
   "database": "PostgreSQL (PGlite)",
   "summary": {
-    "tests": 110,
-    "passed": 110,
+    "tests": 126,
+    "passed": 126,
     "failed": 0
   },
   "tests": [
@@ -290,14 +290,14 @@
       "ok": true,
       "code": "42501",
       "expectedCode": "42501",
-      "message": "Allocation 2 has an issued certificate; its student or bed cannot change"
+      "message": "Allocation 2 has an approved or certified withdrawal; its student or bed cannot change"
     },
     {
       "name": "certificate subject: allocation bed cannot change",
       "ok": true,
       "code": "42501",
       "expectedCode": "42501",
-      "message": "Allocation 2 has an issued certificate; its student or bed cannot change"
+      "message": "Allocation 2 has an approved or certified withdrawal; its student or bed cannot change"
     },
     {
       "name": "certificate id cannot be changed",
@@ -371,7 +371,7 @@
       "ok": true,
       "code": "23514",
       "expectedCode": "23514",
-      "message": "Withdrawal 2 has no passing or resolved inspection"
+      "message": "Withdrawal 2 latest inspection is not passing or resolved"
     },
     {
       "name": "second inspection pass recorded",
@@ -407,7 +407,7 @@
       "ok": true,
       "got": {
         "status": "completed",
-        "end_date": "2027-01-07T00:00:00.000Z"
+        "end_date": "2027-01-08T00:00:00.000Z"
       }
     },
     {
@@ -444,7 +444,7 @@
         "status": "draft",
         "allocation_id": 9,
         "approved_by": 1,
-        "approved_at": "2026-12-24T20:50:45.709Z"
+        "approved_at": "2026-12-25T22:34:10.545Z"
       }
     },
     {
@@ -517,7 +517,7 @@
       "ok": true,
       "got": {
         "status": "completed",
-        "end_date": "2026-12-24T00:00:00.000Z"
+        "end_date": "2026-12-25T00:00:00.000Z"
       }
     },
     {
@@ -643,15 +643,15 @@
         {
           "session_timeout_minutes": 30,
           "updated_by": 1,
-          "updated_at": "2026-12-24T20:50:45.764Z"
+          "updated_at": "2026-12-25T22:34:10.595Z"
         }
       ]
     },
     {
       "name": "updated_at trigger replaces stale supplied timestamp",
       "ok": true,
-      "got": "2026-12-24T20:50:45.764Z",
-      "supplied": "2026-12-23T20:50:45.764Z"
+      "got": "2026-12-25T22:34:10.595Z",
+      "supplied": "2026-12-24T22:34:10.595Z"
     },
     {
       "name": "failed sync run requires message",
@@ -695,6 +695,116 @@
       "name": "backup succeeded with file metadata",
       "ok": true,
       "got": []
+    },
+    {
+      "name": "fourth withdrawal approved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "approved withdrawal allocation cannot switch resident",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 12 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "approved withdrawal allocation cannot switch bed",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 12 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "older inspection pass recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "newer failed inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected when latest inspection failed",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 5 latest inspection is not passing or resolved"
+    },
+    {
+      "name": "newer unresolved issues_found inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate rejected when latest inspection has unresolved issues",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 5 latest inspection is not passing or resolved"
+    },
+    {
+      "name": "newest resolved issues_found inspection recorded",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "certificate issued when latest inspection is resolved",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft with partial approval metadata can update approved_by to itself",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft with partial approval metadata can reassign approver",
+      "ok": true,
+      "got": []
+    },
+    {
+      "name": "draft partial approval metadata cannot be cleared",
+      "ok": true,
+      "code": "23514",
+      "expectedCode": "23514",
+      "message": "Withdrawal 6 has approval metadata that cannot be cleared"
+    },
+    {
+      "name": "draft partial approval metadata still binds withdrawal allocation",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Withdrawal 6 is approved or has an issued certificate; its allocation cannot change"
+    },
+    {
+      "name": "draft partial approval metadata still binds allocation resident",
+      "ok": true,
+      "code": "42501",
+      "expectedCode": "42501",
+      "message": "Allocation 13 has an approved or certified withdrawal; its student or bed cannot change"
+    },
+    {
+      "name": "room availability counts only usable vacant physical beds within capacity",
+      "ok": true,
+      "got": [
+        {
+          "room_id": 7,
+          "occupied_beds": 1,
+          "available_beds": 1
+        },
+        {
+          "room_id": 8,
+          "occupied_beds": 0,
+          "available_beds": 0
+        },
+        {
+          "room_id": 9,
+          "occupied_beds": 0,
+          "available_beds": 0
+        }
+      ]
     },
     {
       "name": "clearance reference does not truncate a seven-digit suffix",

@@ -21,7 +21,7 @@ v0.1.0 migration (`001_init_schema.sql`).
 | `screenshots/01b-er-area-application-occupancy.png` | DB Mastermind filtered to `application_and_occupancy` (relationships readable). |
 | `screenshots/02-sql-model.png` | The canonical SQL model opened in a DB Mastermind SQL tab. |
 | `validation/schema_audit.txt` | `designing-databases` audit output (0 findings). |
-| `validation/invariant-tests-report.json` | Results of 110 database invariant tests run against the schema. |
+| `validation/invariant-tests-report.json` | Results of 126 database invariant tests run against the schema. |
 | `validation/metrics.json` | Object counts measured from the executed PostgreSQL catalog. |
 | `validation/invariant_tests.mjs` | Reproducible PGlite test script (requires `@electric-sql/pglite`). |
 
@@ -69,8 +69,8 @@ From `validation/metrics.json` (measured from the executed PGlite catalog):
 | Indexes (incl. PK indexes) | 92 |
 | Partial or expression indexes | 8 |
 | Views | 4 |
-| Functions | 21 |
-| Non-internal triggers | 32 |
+| Functions | 22 |
+| Non-internal triggers | 33 |
 
 All 40 foreign keys have an index whose **leftmost column** is the FK column
 (`schema_audit.py` FK001 = 0). The former v0.1.0 migration had 12 missing FK indexes.
@@ -143,22 +143,30 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
      The flag is derived from fee and damaged/lost item records when the status is
      written.
    - Multiple inspections per withdrawal support re-inspection after damage is fixed.
+     Only the latest recorded inspection (by `inspected_at`, then `id`) qualifies,
+     so a newer `failed` or unresolved `issues_found` result supersedes an older pass.
    - `clearance_certificates` holds one active certificate per withdrawal (partial
      unique index), so a revoked certificate stays as history and a replacement can
      be issued. Insertion requires an approved, unblocked withdrawal with settled
-     fees, no damaged/lost items, and a passing or resolved inspection. References
-     are `ONDO-CLR-YYYY-NNNNNN` with at least six suffix digits. A trigger allows only
-     one revocation update; deletes and truncates are rejected.
-   - The certificate subject is fixed: issuance locks the withdrawal and its
-     allocation while validating the resident, and the allocation-subject guard takes
-     the same withdrawal lock, so the certified student/bed cannot change
-     concurrently. Once a certificate exists the allocation cannot change student or
-     bed, and once a withdrawal is approved it cannot be repointed to another
-     allocation even if its status later returns to draft; approval metadata cannot
-     be cleared. Never-approved draft/submitted withdrawals remain reassignable.
+     fees, no damaged/lost items, and a latest inspection that is passing or resolved
+     (`issues_found` with `damages_resolved`). References are `ONDO-CLR-YYYY-NNNNNN`
+     with at least six suffix digits. A trigger allows only one revocation update;
+     deletes and truncates are rejected.
+   - The certificate subject is fixed: issuance locks the allocation first, then the
+     withdrawal while validating the resident, and the allocation-subject guard
+     takes the same locks in the same order, so the certified student/bed cannot
+     change concurrently. Once a withdrawal is approved (even if its status later
+     returns to draft) its allocation cannot be repointed, its recorded approval
+     metadata cannot be cleared (each field is sticky independently, so a draft with
+     partial metadata can still update its non-null field), and the allocation
+     cannot switch to another resident or bed; a certificate adds the same binding.
+     Never-approved draft/submitted withdrawals remain reassignable.
    - Closing a withdrawal completes its active allocation and sets `end_date`, so the
      bed is released to occupancy reporting and the next resident. This release runs
-     for both a status update and a withdrawal inserted directly as `closed`.
+     for both a status update and a withdrawal inserted directly as `closed`. A
+     BEFORE trigger locks the allocation before the withdrawal row is updated, using
+     the same allocation-first order as issuance and allocation changes to avoid a
+     deadlock with a concurrent certificate insert.
    - `issued_items` condition/status rules make returned, damaged and lost states
      internally consistent, including a required `condition_in`; damaged/lost items
      feed the unresolved-damage helper.
@@ -194,6 +202,10 @@ All 40 foreign keys have an index whose **leftmost column** is the FK column
 8. **Views for reporting**
    - `v_bed_occupancy`, `v_room_occupancy`, `v_withdrawal_overview`,
      `v_student_outstanding_fees`.
+   - `v_room_occupancy.available_beds` counts actual vacant, usable physical beds
+     (excluding maintenance/retired beds and rooms in maintenance/out_of_service),
+     capped by the room's remaining capacity; it never counts unbuilt capacity or
+     unusable beds.
 
 ---
 
@@ -248,10 +260,10 @@ helper functions.
 | `designing-databases` / `schema_audit.py --engine postgres` | **Parsed 23 table(s); 0 finding(s).** (was 13 findings on v0.1.0: 12 FK001 errors + 1 COL005 info) |
 | `pglast` (PostgreSQL parser) | Canonical SQL parses OK |
 | PGlite execution | Full script executed cleanly in one transaction |
-| Invariant test suite (`validation/invariant_tests.mjs`) | **110 passed / 110**, 0 failed; 0 unexpected error codes |
+| Invariant test suite (`validation/invariant_tests.mjs`) | **126 passed / 126**, 0 failed; 0 unexpected error codes |
 | DB Mastermind 1.6.0.0 | Model loaded: 0 parse errors, 23 tables in all five areas; SQL file opened in a SQL tab |
 
-The 110 invariant tests cover: case-insensitive email uniqueness, hierarchy
+The 126 invariant tests cover: case-insensitive email uniqueness, hierarchy
 uniqueness, active block-assignment uniqueness, gender segregation, room-capacity
 limits, housing-policy change guards (including occupied bed/room block moves both
 incompatible and compatible, and rejection of an occupied bed move into a full
@@ -259,15 +271,18 @@ same-gender room), double-booking prevention, maintenance-bed rejection,
 application open-uniqueness, approval-decision checks and student-change protection
 (including clearing stale decision metadata before a fresh decision), outstanding-fee
 approval blocks, partial/full payment transitions, item return consistency,
-certificate issuance prerequisites, immutability/revocation/delete/truncate guards
-(including the certificate ID guard exercised with `SET id = DEFAULT`), replacement
-after revocation, certificate subject protection, approved-withdrawal allocation
-binding (including return to draft and blocking metadata clearing), withdrawal bed
-release on update and direct closed insert, terminal
-allocation status, reference-width generation, anonymous-complaint identity guard,
-escalation/rating/status checks, maintenance/notice/notification constraints, audit
-append-only behavior and JSONB containment, settings singleton/range/trigger updates,
-SIS sync/backup consistency, and all four views. Observed expected SQLSTATEs:
+certificate issuance prerequisites (including latest-inspection precedence over an
+older pass), immutability/revocation/delete/truncate guards (including the
+certificate ID guard exercised with `SET id = DEFAULT`), replacement after
+revocation, certificate subject protection, approved-withdrawal allocation binding
+(including return to draft, blocking metadata clearing, partial approval metadata
+updates, and preventing allocation resident/bed switches), withdrawal bed release
+on update and direct closed insert, terminal allocation status, reference-width
+generation, anonymous-complaint identity guard, escalation/rating/status checks,
+maintenance/notice/notification constraints, audit append-only behavior and JSONB
+containment, settings singleton/range/trigger updates, SIS sync/backup consistency,
+and all four views (including availability excluding nonexistent and unusable beds).
+Observed expected SQLSTATEs:
 `23505` (unique_violation), `23514` (check_violation), `42501`
 (insufficient_privilege).
 
